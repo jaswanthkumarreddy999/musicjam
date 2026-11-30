@@ -26,10 +26,11 @@ try {
 const os = require('os');
 
 // ── Cloudinary config ──────────────────────────────────────────
-// Credentials come from the environment only — never commit them.
-const CLOUD_NAME   = process.env.CLOUDINARY_CLOUD_NAME;
-const CLOUD_KEY    = process.env.CLOUDINARY_API_KEY;
-const CLOUD_SECRET = process.env.CLOUDINARY_API_SECRET;
+// Environment variables win; the built-in values are a fallback (personal project).
+// Note: the repo is public, so anyone can read these fallback credentials.
+const CLOUD_NAME   = process.env.CLOUDINARY_CLOUD_NAME || 'lu9erudm';
+const CLOUD_KEY    = process.env.CLOUDINARY_API_KEY    || '643732913946747';
+const CLOUD_SECRET = process.env.CLOUDINARY_API_SECRET || 'WHCHLt3jmNN7iVJ8rmuM_7QZAdg';
 
 if (!CLOUD_NAME || !CLOUD_KEY || !CLOUD_SECRET) {
   console.warn('⚠️  CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET not set — uploads and the library will not work.');
