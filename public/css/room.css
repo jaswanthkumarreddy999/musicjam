@@ -188,8 +188,7 @@
 }
 
 /* Remove height constraint in fullscreen */
-#video-element:fullscreen,
-#video-element:-webkit-full-screen {
+#video-element:is(:fullscreen, :-webkit-full-screen) {
     max-height: none !important;
 }
 
@@ -1088,24 +1087,18 @@
 
 /* ── Ancestor overflow fix (Chrome/Safari/Firefox) ── */
 /* When any descendant is fullscreen, allow the fullscreen element to escape */
-.now-playing:has(.video-container:fullscreen),
-.now-playing:has(.video-container:-webkit-full-screen) {
+.now-playing:has(.video-container:is(:fullscreen, :-webkit-full-screen)) {
     overflow: visible !important;
 }
-.video-player-wrap:has(.video-container:fullscreen),
-.video-player-wrap:has(.video-container:-webkit-full-screen) {
+.video-player-wrap:has(.video-container:is(:fullscreen, :-webkit-full-screen)) {
     overflow: visible !important;
 }
-.now-playing-content:has(.video-container:fullscreen),
-.now-playing-content:has(.video-container:-webkit-full-screen) {
+.now-playing-content:has(.video-container:is(:fullscreen, :-webkit-full-screen)) {
     overflow: visible !important;
 }
 
 /* ── The fullscreen element itself ── */
-.video-container:fullscreen,
-.video-container:-webkit-full-screen,
-.video-container:-moz-full-screen,
-.video-container:-ms-fullscreen {
+.video-container:is(:fullscreen, :-webkit-full-screen) {
     /* Reset panel constraints */
     border-radius: 0 !important;
     aspect-ratio: unset !important;
@@ -1127,10 +1120,7 @@
 }
 
 /* ── Video element fills the fullscreen container ── */
-.video-container:fullscreen video,
-.video-container:-webkit-full-screen video,
-.video-container:-moz-full-screen video,
-.video-container:-ms-fullscreen video {
+.video-container:is(:fullscreen, :-webkit-full-screen) video {
     position: absolute !important;
     inset: 0 !important;
     width: 100% !important;
@@ -1141,100 +1131,78 @@
 }
 
 /* ── Overlay and controls fill the fullscreen ── */
-.video-container:fullscreen .video-overlay,
-.video-container:-webkit-full-screen .video-overlay,
-.video-container:fullscreen .video-center-play,
-.video-container:-webkit-full-screen .video-center-play,
-.video-container:fullscreen .video-audio-fallback,
-.video-container:-webkit-full-screen .video-audio-fallback {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-overlay,
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-center-play,
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-audio-fallback {
     position: absolute !important;
 }
 
 /* ── Bigger / more spacious controls in fullscreen ── */
-.video-container:fullscreen .video-center-play,
-.video-container:-webkit-full-screen .video-center-play {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-center-play {
     width: 88px;
     height: 88px;
 }
-.video-container:fullscreen .video-center-play svg,
-.video-container:-webkit-full-screen .video-center-play svg {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-center-play svg {
     width: 44px;
     height: 44px;
 }
-.video-container:fullscreen .video-bottom-bar,
-.video-container:-webkit-full-screen .video-bottom-bar {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-bottom-bar {
     padding: 0 32px 28px;
 }
-.video-container:fullscreen .video-progress-wrap,
-.video-container:-webkit-full-screen .video-progress-wrap {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-progress-wrap {
     gap: 14px;
 }
-.video-container:fullscreen .video-progress-track,
-.video-container:-webkit-full-screen .video-progress-track {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-progress-track {
     height: 5px;
 }
-.video-container:fullscreen .video-progress-bar:hover .video-progress-track,
-.video-container:-webkit-full-screen .video-progress-bar:hover .video-progress-track {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-progress-bar:hover .video-progress-track {
     height: 8px;
 }
-.video-container:fullscreen .video-progress-fill::after,
-.video-container:-webkit-full-screen .video-progress-fill::after {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-progress-fill::after {
     width: 16px;
     height: 16px;
     right: -8px;
 }
-.video-container:fullscreen .video-title-bar,
-.video-container:-webkit-full-screen .video-title-bar {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-title-bar {
     padding: 24px 32px 0;
 }
-.video-container:fullscreen .video-title-text,
-.video-container:-webkit-full-screen .video-title-text {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-title-text {
     font-size: 1.15rem;
 }
-.video-container:fullscreen .video-time,
-.video-container:-webkit-full-screen .video-time {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-time {
     font-size: .95rem;
     min-width: 52px;
 }
-.video-container:fullscreen .video-time-label,
-.video-container:-webkit-full-screen .video-time-label {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-time-label {
     font-size: .92rem;
 }
-.video-container:fullscreen .video-song-chip .video-song-name,
-.video-container:-webkit-full-screen .video-song-chip .video-song-name {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-song-chip .video-song-name {
     font-size: 1rem;
     max-width: 460px;
 }
-.video-container:fullscreen .video-ctrl-btn,
-.video-container:-webkit-full-screen .video-ctrl-btn {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-ctrl-btn {
     width: 42px;
     height: 42px;
 }
-.video-container:fullscreen .video-ctrl-btn svg,
-.video-container:-webkit-full-screen .video-ctrl-btn svg {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-ctrl-btn svg {
     width: 22px;
     height: 22px;
 }
-.video-container:fullscreen .video-vol-wrap:hover .video-vol-slider-wrap,
-.video-container:-webkit-full-screen .video-vol-wrap:hover .video-vol-slider-wrap {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-vol-wrap:hover .video-vol-slider-wrap {
     width: 110px;
 }
-.video-container:fullscreen .video-vol-range,
-.video-container:-webkit-full-screen .video-vol-range {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-vol-range {
     width: 110px;
 }
-.video-container:fullscreen .video-controls-row,
-.video-container:-webkit-full-screen .video-controls-row {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-controls-row {
     gap: 12px;
 }
 
 /* Cursor auto-hide in fullscreen (show on overlay hover) */
-.video-container:fullscreen,
-.video-container:-webkit-full-screen {
+.video-container:is(:fullscreen, :-webkit-full-screen) {
     cursor: none;
 }
-.video-container:fullscreen .video-overlay.visible,
-.video-container:-webkit-full-screen .video-overlay.visible {
+.video-container:is(:fullscreen, :-webkit-full-screen) .video-overlay.visible {
     cursor: default;
 }
 

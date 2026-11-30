@@ -15,6 +15,9 @@ class AudioPlayer {
         this._fsMoveHandler = null;
         this._hlsInstance = null; // hls.js instance for HLS videos
         this.isSessionVideo = false; // true while a Watch Together session is active
+        this.clockOffset = 0;        // serverClock - localClock, in ms (set by room.js)
+        this._remoteUntil = 0;       // ignore native-player events until this time
+        this.loadedSongId = null;    // id of the song currently loaded into the media element
 
         this.initializeElements();
         this.bindEvents();
@@ -180,28 +183,34 @@ class AudioPlayer {
     /* ── Fullscreen ── */
     toggleFullscreen() {
         const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-        if (!isFs) {
-            // Always request fullscreen on the container — ensure it's visible first
-            const el = this.videoContainer;
-            if (!el) return;
-            const req = el.requestFullscreen
-                     || el.webkitRequestFullscreen
-                     || el.mozRequestFullScreen
-                     || el.msRequestFullscreen;
-            if (req) {
-                req.call(el).catch(err => {
-                    // Fallback: try the video element directly
-                    const v = this.videoEl;
-                    const vreq = v.requestFullscreen || v.webkitRequestFullscreen || v.mozRequestFullScreen;
-                    if (vreq) vreq.call(v).catch(() => {});
-                });
+        if (isFs) {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen;
+            // Prefixed APIs return undefined instead of a promise — wrap them
+            if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+            return;
+        }
+
+        const el = this.videoContainer;
+        const v  = this.videoEl;
+        // iPhone Safari has no element fullscreen — only the video's native player
+        const iosNative = () => {
+            if (v && typeof v.webkitEnterFullscreen === 'function') {
+                try { v.webkitEnterFullscreen(); return true; } catch { /* not ready yet */ }
             }
-        } else {
-            const exit = document.exitFullscreen
-                      || document.webkitExitFullscreen
-                      || document.mozCancelFullScreen
-                      || document.msExitFullscreen;
-            if (exit) exit.call(document).catch(() => {});
+            return false;
+        };
+
+        const req = el && (el.requestFullscreen || el.webkitRequestFullscreen);
+        if (!req) { iosNative(); return; }
+        try {
+            Promise.resolve(req.call(el)).catch(() => {
+                if (!iosNative() && v) {
+                    const vreq = v.requestFullscreen || v.webkitRequestFullscreen;
+                    if (vreq) Promise.resolve(vreq.call(v)).catch(() => {});
+                }
+            });
+        } catch {
+            iosNative();
         }
     }
 
@@ -300,6 +309,51 @@ class AudioPlayer {
             if (el !== this.media) return;
             // Could show buffering indicator here
         });
+
+        // iPhone native fullscreen uses the system player, which bypasses our
+        // buttons. Forward the user's play/pause/seek from it to the room.
+        if (el === this.videoEl) {
+            const fromNativePlayer = () =>
+                el === this.media && el.webkitDisplayingFullscreen && Date.now() > this._remoteUntil;
+            el.addEventListener('play',   () => { if (fromNativePlayer()) this.socketManager.play(); });
+            el.addEventListener('pause',  () => { if (fromNativePlayer() && !el.ended) this.socketManager.pause(); });
+            el.addEventListener('seeked', () => { if (fromNativePlayer()) this.socketManager.seek(el.currentTime); });
+        }
+    }
+
+    // Call before changing playback because of a server message, so the
+    // native-player forwarding above doesn't echo it back to the room.
+    markRemote() { this._remoteUntil = Date.now() + 800; }
+
+    // Current time on the server's clock (device clocks are often seconds off)
+    serverNow() { return Date.now() + this.clockOffset; }
+
+    // Seconds elapsed since the server sent a message stamped with `timestamp`
+    lagSince(timestamp) {
+        if (!timestamp) return 0;
+        const lag = (this.serverNow() - timestamp) / 1000;
+        return Math.max(0, Math.min(lag, 5)); // clamp: bad clocks must not cause huge jumps
+    }
+
+    // Set currentTime, waiting for metadata if the media isn't ready yet
+    // (setting it before loadedmetadata is ignored by some browsers).
+    setTimeSafely(media, t) {
+        if (!isFinite(t) || t < 0) return;
+        this.markRemote();
+        if (media.readyState >= 1) {
+            this.isSyncing = true;
+            media.currentTime = t;
+            setTimeout(() => { this.isSyncing = false; }, 100);
+        } else {
+            const at = Date.now();
+            media.addEventListener('loadedmetadata', () => {
+                // account for time spent loading if still playing
+                const late = media.paused ? 0 : (Date.now() - at) / 1000;
+                this.isSyncing = true;
+                media.currentTime = t + late;
+                setTimeout(() => { this.isSyncing = false; }, 100);
+            }, { once: true });
+        }
     }
 
     setupMobileUnlock() {
@@ -488,6 +542,7 @@ class AudioPlayer {
 
         // Track whether this is an ephemeral Watch Together session video
         this.isSessionVideo = !!song.isSession;
+        this.loadedSongId = song.id || url;
 
         // Destroy any previous HLS.js instance
         if (this._hlsInstance) {
@@ -551,6 +606,7 @@ class AudioPlayer {
 
     /* ── Play / Pause ── */
     play() {
+        this.markRemote();
         this.playIcon.classList.add('hidden');
         this.pauseIcon.classList.remove('hidden');
         if (this.vcPlayIcon)  this.vcPlayIcon.classList.add('hidden');
@@ -575,6 +631,7 @@ class AudioPlayer {
     }
 
     pause() {
+        this.markRemote();
         this.media.pause();
         this.playIcon.classList.remove('hidden');
         this.pauseIcon.classList.add('hidden');
@@ -589,16 +646,25 @@ class AudioPlayer {
     }
 
     seek(time) {
-        this.isSyncing = true;
-        this.media.currentTime = time;
+        this.setTimeSafely(this.media, time);
         this.updateCurrentTime();
-        this.updateProgress();
-        setTimeout(() => { this.isSyncing = false; }, 100);
+        this.updateProgress(time);
     }
 
-    syncPlayback(serverTime, isPlaying, timestamp) {
-        const adjusted = serverTime + (Date.now() - timestamp) / 1000;
-        if (Math.abs(this.media.currentTime - adjusted) > this.syncThreshold) {
+    // Bring local playback in line with the server.
+    // `driftOnly` (periodic heartbeat): only correct position while already
+    // playing and buffered — never start playback or seek a buffering player.
+    syncPlayback(serverTime, isPlaying, timestamp, { driftOnly = false } = {}) {
+        if (!isFinite(serverTime)) return;
+        const adjusted = isPlaying ? serverTime + this.lagSince(timestamp) : serverTime;
+        if (driftOnly) {
+            if (this.media.paused || this.media.readyState < 3) return;
+            if (Math.abs(this.media.currentTime - adjusted) > this.syncThreshold) this.seek(adjusted);
+            return;
+        }
+        // When paused, line everyone up exactly; while playing allow small drift
+        const threshold = isPlaying ? this.syncThreshold : 0.3;
+        if (Math.abs(this.media.currentTime - adjusted) > threshold || this.media.readyState < 1) {
             this.seek(adjusted);
         }
         if (isPlaying && this.media.paused)   this.play();
@@ -634,6 +700,7 @@ class AudioPlayer {
             this._hlsInstance = null;
         }
         this.isSessionVideo = false;
+        this.loadedSongId = null;
         // removeAttribute (not src = '') so the element doesn't try to load the page URL
         [this.audioEl, this.videoEl].forEach(el => { el.removeAttribute('src'); el.load(); });
         const audioDisplay  = document.getElementById('audio-display');

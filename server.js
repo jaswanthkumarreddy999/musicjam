@@ -497,6 +497,7 @@ class Room {
       currentSong: this.currentSong,
       isPlaying: this.isPlaying,
       currentTime: this.getCurrentTime(),
+      timestamp: Date.now(),
       userCount: this.users.size,
       repeatMode: this.repeatMode,
       hasPrev: this.history.length > 0,
@@ -1183,12 +1184,18 @@ io.on('connection', (socket) => {
     console.log(`User ${socket.nickname} (${socket.id}) joined room ${roomCode}`);
   });
 
+  // Clock sync: client measures its offset from the server clock (NTP-style)
+  socket.on('time-sync', (cb) => {
+    if (typeof cb === 'function') cb(Date.now());
+  });
+
   socket.on('sync-request', () => {
     if (!socket.currentRoom) return;
     const room = rooms.get(socket.currentRoom);
     if (!room) return;
     
     socket.emit('playback-state', {
+      timestamp: Date.now(),
       isPlaying: room.isPlaying,
       currentSong: room.currentSong,
       currentTime: room.getCurrentTime(),
@@ -1264,6 +1271,7 @@ io.on('connection', (socket) => {
     room.play();
     
     io.to(socket.currentRoom).emit('playback-state', {
+      timestamp: Date.now(),
       isPlaying: true,
       currentSong: room.currentSong,
       currentTime: room.getCurrentTime(),
@@ -1284,6 +1292,7 @@ io.on('connection', (socket) => {
     room.pause();
     
     io.to(socket.currentRoom).emit('playback-state', {
+      timestamp: Date.now(),
       isPlaying: false,
       currentSong: room.currentSong,
       currentTime: room.getCurrentTime(),
@@ -1328,6 +1337,7 @@ io.on('connection', (socket) => {
     if (nextSong) room.play();
 
     io.to(socket.currentRoom).emit('playback-state', {
+      timestamp: Date.now(),
       isPlaying: !!nextSong,
       currentSong: room.currentSong,
       currentTime: 0,
@@ -1349,6 +1359,7 @@ io.on('connection', (socket) => {
       room.play();
     }
     io.to(socket.currentRoom).emit('playback-state', {
+      timestamp: Date.now(),
       isPlaying: !!prevSong,
       currentSong: room.currentSong,
       currentTime: 0,
@@ -1542,6 +1553,37 @@ io.on('connection', (socket) => {
     users.delete(socket.id);
   });
 });
+
+// Sync heartbeat: while something is playing, re-broadcast the authoritative
+// position every few seconds so clients that drifted (buffering, slow devices,
+// background tabs) get pulled back in line.
+const HEARTBEAT_MS = 5000;
+setInterval(() => {
+  const now = Date.now();
+  rooms.forEach((room, code) => {
+    if (room.users.size < 2) return; // nothing to keep in sync
+    if (room.sessionVideo) {
+      if (!room.sessionIsPlaying) return;
+      const t = room.sessionCurrentTime + (now - room.sessionLastUpdate) / 1000;
+      const dur = room.sessionVideo.duration || 0;
+      if (dur > 0 && t >= dur) {
+        // Video finished — stop the clock so late joiners don't land past the end
+        room.sessionIsPlaying = false;
+        room.sessionCurrentTime = dur;
+        room.sessionLastUpdate = now;
+        return;
+      }
+      io.to(code).emit('session-playback-state', {
+        isPlaying: true,
+        currentTime: t,
+        timestamp: now,
+        heartbeat: true
+      });
+    } else if (room.isPlaying && room.currentSong) {
+      io.to(code).emit('sync-tick', { currentTime: room.getCurrentTime(), timestamp: now });
+    }
+  });
+}, HEARTBEAT_MS);
 
 // Clean up old rooms (run every hour)
 const oneHour = 60 * 60 * 1000;

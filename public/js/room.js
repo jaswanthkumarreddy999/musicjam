@@ -28,7 +28,19 @@ class RoomSocketManager {
         const pathParts = window.location.pathname.split('/');
         this.roomCode = pathParts[2];
         const urlParams = new URLSearchParams(window.location.search);
-        this.userId = urlParams.get('userId') || this.generateUserId();
+        // The userId is this tab's identity (for the host it is the host
+        // credential). Keep it in sessionStorage — per tab, survives refresh —
+        // and remove it from the address bar so it can't be copied and shared.
+        // A shared copy would make the server treat the friend as the host and
+        // disconnect the real host.
+        const key = `musicjam-uid-${this.roomCode}`;
+        let stored = null;
+        try { stored = sessionStorage.getItem(key); } catch {}
+        this.userId = urlParams.get('userId') || stored || this.generateUserId();
+        try { sessionStorage.setItem(key, this.userId); } catch {}
+        if (urlParams.has('userId')) {
+            history.replaceState(null, '', window.location.pathname);
+        }
         if (!this.roomCode || this.roomCode.length !== 6) {
             this.showToast('Invalid room code', 'error');
             setTimeout(() => { window.location.href = '/'; }, 2000);
@@ -138,7 +150,7 @@ class RoomSocketManager {
         if (this.backBtn) this.backBtn.addEventListener('click', () => { window.location.href = '/'; });
         if (this.shareRoomBtn) this.shareRoomBtn.addEventListener('click', () => this.showShareModal());
         if (this.copyShareCodeBtn) this.copyShareCodeBtn.addEventListener('click', () => this.copyToClipboard(this.roomCode, 'Code copied!'));
-        if (this.copyShareUrlBtn) this.copyShareUrlBtn.addEventListener('click', () => this.copyToClipboard(window.location.href, 'URL copied!'));
+        if (this.copyShareUrlBtn) this.copyShareUrlBtn.addEventListener('click', () => this.copyToClipboard(this.shareUrl(), 'URL copied!'));
 
         if (navigator.share && this.shareNativeBtn) {
             this.shareNativeBtn.style.display = 'block';
@@ -270,11 +282,46 @@ class RoomSocketManager {
         return 'user_' + Math.random().toString(36).substr(2, 9);
     }
 
+    // Link to share with friends — never includes this tab's userId
+    shareUrl() {
+        return `${window.location.origin}/room/${this.roomCode}`;
+    }
+
+    // Estimate serverClock - localClock so lag maths isn't thrown off by
+    // device clocks that are a few seconds wrong. Keeps the lowest-RTT sample.
+    async syncClock(samples = 5) {
+        let best = null;
+        for (let i = 0; i < samples; i++) {
+            const t0 = Date.now();
+            const serverNow = await new Promise(resolve => {
+                const timer = setTimeout(() => resolve(null), 3000);
+                this.socket.emit('time-sync', t => { clearTimeout(timer); resolve(t); });
+            });
+            const t1 = Date.now();
+            if (typeof serverNow !== 'number') continue;
+            const rtt = t1 - t0;
+            if (!best || rtt < best.rtt) best = { rtt, offset: serverNow - (t0 + rtt / 2) };
+        }
+        if (best && this.audioPlayer) this.audioPlayer.clockOffset = best.offset;
+    }
+
     /* ── Socket ── */
     initializeSocket() {
         this.socket = io();
 
-        this.socket.on('connect', () => { this.joinRoom(); });
+        this.socket.on('connect', () => {
+            this.joinRoom();
+            this.syncClock();
+            // Re-measure now and then: clocks drift and mobile networks change
+            clearInterval(this._clockTimer);
+            this._clockTimer = setInterval(() => this.syncClock(3), 60000);
+        });
+
+        // Server heartbeat while music / library video plays: fix slow drift
+        this.socket.on('sync-tick', data => {
+            if (this.wtSessionVideoId) return;
+            this.audioPlayer.syncPlayback(data.currentTime, true, data.timestamp, { driftOnly: true });
+        });
 
         this.socket.on('disconnect', () => { this.updateConnectionStatus(false); });
 
@@ -313,6 +360,7 @@ class RoomSocketManager {
         this.socket.on('playback-state', data => { this.handlePlaybackState(data); });
 
         this.socket.on('seek-update', data => {
+            if (this.wtSessionVideoId) return;
             this.audioPlayer.syncPlayback(data.currentTime, !this.audioPlayer.media.paused, data.timestamp);
         });
 
@@ -420,20 +468,30 @@ class RoomSocketManager {
         // re-emit socket events and cause a feedback loop between devices.
         this.socket.on('session-playback-state', data => {
             if (!this.wtSessionVideoId) return; // guard — ignore if no session active
-            const { isPlaying, currentTime, timestamp } = data;
+            const { isPlaying, currentTime, timestamp, heartbeat } = data;
             const ap = this.audioPlayer;
             const media = ap.media;
 
-            // Lag-correct the server timestamp
-            const lag = (Date.now() - timestamp) / 1000;
-            const adjusted = isPlaying ? currentTime + lag : currentTime;
+            // Lag-correct using the server clock (not this device's clock)
+            const adjusted = isPlaying ? currentTime + ap.lagSince(timestamp) : currentTime;
 
-            // Seek if drift > 1s — call directly on media, no socket
-            if (Math.abs(media.currentTime - adjusted) > ap.syncThreshold) {
-                ap.isSyncing = true;
-                media.currentTime = adjusted;
-                setTimeout(() => { ap.isSyncing = false; }, 100);
+            // Periodic heartbeat: only nudge position for viewers who are
+            // already playing and buffered. Never auto-start or re-show the
+            // join button (that would flicker every few seconds).
+            if (heartbeat) {
+                if (!media.paused && media.readyState >= 3 &&
+                    Math.abs(media.currentTime - adjusted) > ap.syncThreshold) {
+                    ap.setTimeSafely(media, adjusted);
+                }
+                return;
             }
+
+            // Seek on drift — tighter when paused so everyone stops on the same frame
+            const threshold = isPlaying ? ap.syncThreshold : 0.3;
+            if (Math.abs(media.currentTime - adjusted) > threshold || media.readyState < 1) {
+                ap.setTimeSafely(media, adjusted);
+            }
+            ap.markRemote();
 
             // Play/pause directly on media — update UI icons but DO NOT emit sockets
             if (isPlaying && media.paused) {
@@ -447,11 +505,15 @@ class RoomSocketManager {
                 if (ap.videoContainer) ap.videoContainer.classList.add('is-playing');
                 // Attempt to play — may be blocked by autoplay policy until user taps
                 media.play().catch(() => {
-                    // Browser blocked autoplay — seek to correct position so guest
-                    // starts from the right place when they tap the join button.
-                    ap.isSyncing = true;
-                    media.currentTime = adjusted;
-                    setTimeout(() => { ap.isSyncing = false; }, 100);
+                    // Browser blocked autoplay — put the icons back, the guest
+                    // re-syncs to the live position when they tap the join button.
+                    if (ap.playIcon)  ap.playIcon.classList.remove('hidden');
+                    if (ap.pauseIcon) ap.pauseIcon.classList.add('hidden');
+                    if (ap.vcPlayIcon)  ap.vcPlayIcon.classList.remove('hidden');
+                    if (ap.vcPauseIcon) ap.vcPauseIcon.classList.add('hidden');
+                    if (ap.vcPlayIcon2)  ap.vcPlayIcon2.classList.remove('hidden');
+                    if (ap.vcPauseIcon2) ap.vcPauseIcon2.classList.add('hidden');
+                    if (ap.videoContainer) ap.videoContainer.classList.remove('is-playing');
                     // Re-show the join button
                     const btn = document.getElementById('wt-join-btn');
                     if (btn) { btn.disabled = false; btn.textContent = '▶ Tap to Watch'; btn.style.display = ''; }
@@ -554,9 +616,11 @@ class RoomSocketManager {
         this.roomData = roomData;
         this.updateUserCount(roomData.userCount);
         if (roomData.currentSong) {
-            this.audioPlayer.loadSong(roomData.currentSong);
-            this.audioPlayer.syncPlayback(roomData.currentTime, roomData.isPlaying, Date.now());
-        } else {
+            if (this.audioPlayer.loadedSongId !== roomData.currentSong.id) {
+                this.audioPlayer.loadSong(roomData.currentSong);
+            }
+            this.audioPlayer.syncPlayback(roomData.currentTime, roomData.isPlaying, roomData.timestamp);
+        } else if (!this.wtSessionVideoId) {
             this.audioPlayer.reset();
         }
         this.updateQueue(roomData.queue);
@@ -637,13 +701,19 @@ class RoomSocketManager {
     handlePlaybackState(data) {
         // Don't let music playback-state interfere while a session video is active
         if (this.wtSessionVideoId) return;
+        const ap = this.audioPlayer;
         if (data.currentSong) {
             if (this.roomData) this.roomData.currentSong = data.currentSong;
-            this.audioPlayer.loadSong(data.currentSong);
+            // Only (re)load when the song actually changed — reloading on every
+            // play/pause restarted buffering and threw everyone out of sync
+            if (ap.loadedSongId !== data.currentSong.id) ap.loadSong(data.currentSong);
+        } else if (ap.loadedSongId) {
+            ap.reset();
         }
-        if (data.isPlaying) { this.audioPlayer.play(); }
-        else { this.audioPlayer.pause(); }
-        if (data.currentTime !== undefined) this.audioPlayer.seek(data.currentTime);
+        if (data.currentSong && data.currentTime !== undefined) {
+            ap.syncPlayback(data.currentTime, !!data.isPlaying, data.timestamp);
+        } else if (data.isPlaying) { ap.play(); }
+        else { ap.pause(); }
         if (data.queue) this.updateQueue(data.queue);
         if (data.repeatMode !== undefined) {
             if (this.roomData) this.roomData.repeatMode = data.repeatMode;
@@ -1074,7 +1144,7 @@ class RoomSocketManager {
     /* ── Share modal ── */
     showShareModal() {
         if (this.shareRoomCode) this.shareRoomCode.textContent = this.roomCode;
-        if (this.shareRoomUrl) this.shareRoomUrl.textContent = window.location.href;
+        if (this.shareRoomUrl) this.shareRoomUrl.textContent = this.shareUrl();
         if (this.shareModal) this.shareModal.classList.remove('hidden');
 
         // Generate QR code
@@ -1082,7 +1152,7 @@ class RoomSocketManager {
         if (qrEl && window.QRCode) {
             qrEl.innerHTML = '';
             new window.QRCode(qrEl, {
-                text: window.location.href,
+                text: this.shareUrl(),
                 width: 140,
                 height: 140,
                 colorDark: '#ffffff',
@@ -1109,7 +1179,7 @@ class RoomSocketManager {
 
     async shareNative() {
         if (navigator.share) {
-            try { await navigator.share({ title: 'Join my MusicJam room!', text: `Room ${this.roomCode}`, url: window.location.href }); }
+            try { await navigator.share({ title: 'Join my MusicJam room!', text: `Room ${this.roomCode}`, url: this.shareUrl() }); }
             catch {}
         }
     }
