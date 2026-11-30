@@ -113,10 +113,9 @@ This is why video uploads are asynchronous: the upload endpoint returns `{ isAsy
 
 - **Rooms are in-memory only.** A server restart wipes every room, queue and user. There is no persistence layer for room state — only song metadata is persisted (to Cloudinary).
 - **Single-server only.** Socket.IO rooms use in-memory state; horizontal scaling would require a Redis adapter, which is not configured.
-- **No authentication.** Anyone with a room code can join; anyone can delete any song from the global library. There are no user accounts.
+- **No user accounts.** Anyone with a room code can join and control playback and the queue. Deleting songs from the library needs the `ADMIN_TOKEN`. Deleting a room or ending a Watch Together session is limited to the host (or whoever started the session). The host's identity is the `userId` in the room URL, so don't share that URL.
 - **No per-user library.** All uploads go into one shared library visible to everyone.
 - **No rate limiting** on the API or socket events.
-- **Cloudinary credentials have hardcoded fallbacks** in `server.js`. For any real deployment, set the `CLOUDINARY_*` env vars and rotate the keys — the committed fallback secret is effectively public.
 - **Render free tier sleeps** the web service after 15 minutes of inactivity, so the first request after idle has a cold-start delay.
 - **Vercel is serverless** and does not support persistent WebSocket connections or long-running FFmpeg jobs. The included `vercel.json` is a starting point but the app is not expected to work correctly there without significant changes (see `MOBILE_HOSTING_GUIDE.md`).
 - **Service Worker push / background sync** are wired in `sw.js` but the server never actually pushes notifications, and the `syncQueueActions()` offline queue is a stub.
@@ -198,11 +197,12 @@ musicjam/
    ```bash
    npm install
    ```
-2. **Configure Cloudinary** (optional — defaults to a demo cloud baked into `server.js`, but for any real use set your own):
+2. **Configure environment** (required — there are no built-in credentials):
    ```bash
    export CLOUDINARY_CLOUD_NAME=your_cloud
    export CLOUDINARY_API_KEY=your_key
    export CLOUDINARY_API_SECRET=your_secret
+   export ADMIN_TOKEN=some-long-random-string   # needed to delete songs; deletion is disabled if unset
    ```
 3. **Run**
    ```bash

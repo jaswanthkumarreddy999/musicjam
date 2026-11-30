@@ -478,10 +478,31 @@ class MusicJamApp {
         return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
     }
     
+    // DELETE a library song with the admin token; asks for the token once on 401
+    async adminDelete(url) {
+        const send = () => {
+            let token = '';
+            try { token = sessionStorage.getItem('musicjam-admin-token') || ''; } catch {}
+            return fetch(url, { method: 'DELETE', headers: { 'X-Admin-Token': token } });
+        };
+        let res = await send();
+        if (res.status === 401) {
+            const body = await res.clone().json().catch(() => ({}));
+            if (/disabled/i.test(body.message || '')) return res;
+            const entered = prompt('Enter the admin token to delete songs:');
+            if (!entered) return res;
+            try { sessionStorage.setItem('musicjam-admin-token', entered); } catch {}
+            res = await send();
+            if (res.status === 401) { try { sessionStorage.removeItem('musicjam-admin-token'); } catch {} }
+        }
+        return res;
+    }
+
+    // Escapes for both element content and quoted attributes
     escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        return String(text ?? '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
     
     showToast(message, type = 'info') {
@@ -702,7 +723,7 @@ class MusicJamApp {
         libraryList.innerHTML = this.musicLibrary.map(song => `
             <div class="library-song-card" data-song-id="${song.id}">
                 <label class="song-checkbox-wrap">
-                    <input type="checkbox" class="song-checkbox" data-song-id="${song.id}" data-filename="${this.escapeHtml(song.filename)}" data-title="${this.escapeHtml(song.title)}">
+                    <input type="checkbox" class="song-checkbox" data-song-id="${this.escapeHtml(song.id)}">
                     <span class="checkbox-custom"></span>
                 </label>
                 <div class="library-song-icon">
@@ -716,7 +737,7 @@ class MusicJamApp {
                     </div>
                 </div>
                 <div class="song-card-actions">
-                    <button class="btn-icon-action download-song-btn" data-filename="${this.escapeHtml(song.filename)}" data-title="${this.escapeHtml(song.title)}" title="Download">
+                    <button class="btn-icon-action download-song-btn" data-song-id="${this.escapeHtml(song.id)}" title="Download">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                     </button>
                     <button class="btn-delete delete-song-btn" data-song-id="${song.id}" aria-label="Delete ${this.escapeHtml(song.title)}" title="Delete">
@@ -786,7 +807,7 @@ class MusicJamApp {
         if (!checked.length) return;
         this.showToast(`Downloading ${checked.length} song${checked.length > 1 ? 's' : ''}…`, 'info');
         for (const cb of checked) {
-            await this._triggerDownload(cb.dataset.filename, cb.dataset.title);
+            await this._triggerDownload(this._songById(cb.dataset.songId));
         }
     }
 
@@ -794,15 +815,35 @@ class MusicJamApp {
         if (!this.musicLibrary.length) return;
         this.showToast(`Downloading all ${this.musicLibrary.length} songs…`, 'info');
         for (const song of this.musicLibrary) {
-            await this._triggerDownload(song.filename, song.title);
+            await this._triggerDownload(song);
         }
     }
 
-    _triggerDownload(filename, title) {
+    _songById(id) {
+        return this.musicLibrary.find(s => s.id === id);
+    }
+
+    // Build a Cloudinary URL that forces a file download (fl_attachment) with a readable name
+    _downloadUrl(song) {
+        const url = song.url || song.path || '';
+        if (!url.includes('/upload/')) return url;
+        const safeName = (song.title || '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+        const flag = safeName ? `fl_attachment:${safeName}` : 'fl_attachment';
+        return url.replace('/upload/', `/upload/${flag}/`);
+    }
+
+    _triggerDownload(song) {
         return new Promise(resolve => {
+            if (!song || !(song.url || song.path)) { resolve(); return; }
+            // HLS videos are stored as many small segments — there is no single file to download
+            if (song.isHLS) {
+                this.showToast(`"${song.title}" is a streamed video and can't be downloaded`, 'info');
+                resolve();
+                return;
+            }
             const a = document.createElement('a');
-            a.href = `/uploads/${encodeURIComponent(filename)}`;
-            a.download = title ? `${title}${filename.match(/\.[^.]+$/)?.[0] || '.mp3'}` : filename;
+            a.href = this._downloadUrl(song);
+            a.rel = 'noopener';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -823,7 +864,7 @@ class MusicJamApp {
             if (deleteBtn) { this.deleteSong(deleteBtn.dataset.songId); return; }
 
             const dlBtn = e.target.closest('.download-song-btn');
-            if (dlBtn) { this._triggerDownload(dlBtn.dataset.filename, dlBtn.dataset.title); return; }
+            if (dlBtn) { this._triggerDownload(this._songById(dlBtn.dataset.songId)); return; }
         });
 
         newList.addEventListener('change', (e) => {
@@ -839,12 +880,7 @@ class MusicJamApp {
         if (!confirmed) return;
         
         try {
-            const response = await fetch(`/api/library/${songId}`, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json',
-                }
-            });
+            const response = await this.adminDelete(`/api/library/${songId}`);
             
             const data = await response.json();
             
@@ -870,13 +906,16 @@ class MusicJamApp {
         if (!confirmed) return;
         
         try {
-            // Delete all songs one by one
-            const deletePromises = this.musicLibrary.map(song => 
-                fetch(`/api/library/${song.id}`, { method: 'DELETE' })
-            );
-            
-            await Promise.all(deletePromises);
-            
+            // First delete gets the admin token (prompting if needed), the rest reuse it
+            const [first, ...rest] = this.musicLibrary;
+            const firstRes = await this.adminDelete(`/api/library/${first.id}`);
+            if (!firstRes.ok) {
+                const data = await firstRes.json().catch(() => ({}));
+                this.showToast(data.message || 'Failed to clear library', 'error');
+                return;
+            }
+            await Promise.all(rest.map(song => this.adminDelete(`/api/library/${song.id}`)));
+
             this.showToast('All songs deleted successfully', 'success');
             this.loadMusicLibrary(); // Refresh library
         } catch (error) {

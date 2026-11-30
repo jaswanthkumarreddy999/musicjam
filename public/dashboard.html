@@ -768,21 +768,48 @@
             if (!song) return;
             if (!confirm(`Delete "${song.title}"? This cannot be undone.`)) return;
             try {
-                const res  = await fetch(`/api/library/${id}`, { method: 'DELETE' });
+                const res  = await this.adminDelete(`/api/library/${id}`);
                 const data = await res.json();
                 if (!data.success) throw new Error(data.message);
                 this.showToast('Deleted successfully', 'success');
                 this.loadData(false);
             } catch (e) {
-                this.showToast('Delete failed', 'error');
+                this.showToast(e.message || 'Delete failed', 'error');
             }
+        }
+
+        // DELETE with the admin token; asks for the token once on 401
+        async adminDelete(url) {
+            const send = () => {
+                let token = '';
+                try { token = sessionStorage.getItem('musicjam-admin-token') || ''; } catch {}
+                return fetch(url, { method: 'DELETE', headers: { 'X-Admin-Token': token } });
+            };
+            let res = await send();
+            if (res.status === 401) {
+                const body = await res.clone().json().catch(() => ({}));
+                if (/disabled/i.test(body.message || '')) return res;
+                const entered = prompt('Enter the admin token to delete files:');
+                if (!entered) return res;
+                try { sessionStorage.setItem('musicjam-admin-token', entered); } catch {}
+                res = await send();
+                if (res.status === 401) { try { sessionStorage.removeItem('musicjam-admin-token'); } catch {} }
+            }
+            return res;
         }
 
         async clearAll() {
             if (!this.songs.length) { this.showToast('Nothing to delete', 'info'); return; }
             if (!confirm(`Delete all ${this.songs.length} files? This cannot be undone.`)) return;
             try {
-                await Promise.all(this.songs.map(s => fetch(`/api/library/${s.id}`, { method: 'DELETE' })));
+                const [first, ...rest] = this.songs;
+                const firstRes = await this.adminDelete(`/api/library/${first.id}`);
+                if (!firstRes.ok) {
+                    const data = await firstRes.json().catch(() => ({}));
+                    this.showToast(data.message || 'Failed to clear library', 'error');
+                    return;
+                }
+                await Promise.all(rest.map(s => this.adminDelete(`/api/library/${s.id}`)));
                 this.showToast('All files deleted', 'success');
                 this.loadData(false);
             } catch (e) {
@@ -803,7 +830,9 @@
             return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
         }
         esc(t) {
-            const d = document.createElement('div'); d.textContent = t; return d.innerHTML;
+            return String(t ?? '')
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
         showToast(msg, type = 'info') {
             const c = document.getElementById('toast-container');

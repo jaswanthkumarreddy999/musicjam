@@ -282,7 +282,7 @@ class RoomSocketManager {
             if (data.success) {
                 this.isConnected = true;
                 this.roomData = data.room;
-                this.isHost = data.room.hostId === this.userId;
+                this.isHost = !!data.isHost;
                 this.autoRequeue = !!data.room.autoRequeue;
                 this.noDuplicates = !!data.room.noDuplicates;
                 this.updateConnectionStatus(true);
@@ -534,8 +534,8 @@ class RoomSocketManager {
         if (!userList) return;
         if (this.listenersBar) {
             this.listenersBar.innerHTML = userList.slice(0, 8).map(u => `
-                <div class="listener-avatar" style="background:${u.color};" title="${this.escapeHtml(u.nickname)}">
-                    ${u.nickname.charAt(0).toUpperCase()}
+                <div class="listener-avatar" style="background:${this.safeColor(u.color)};" title="${this.escapeHtml(u.nickname)}">
+                    ${this.escapeHtml((u.nickname || '?').charAt(0).toUpperCase())}
                 </div>
             `).join('') + (userList.length > 8 ? `<div class="listener-avatar more">+${userList.length - 8}</div>` : '');
         }
@@ -543,7 +543,7 @@ class RoomSocketManager {
         if (qlList) {
             qlList.innerHTML = userList.map(u => `
                 <div class="ql-item">
-                    <div class="ql-avatar" style="background:${u.color};">${u.nickname.charAt(0).toUpperCase()}</div>
+                    <div class="ql-avatar" style="background:${this.safeColor(u.color)};">${this.escapeHtml((u.nickname || '?').charAt(0).toUpperCase())}</div>
                     <span class="ql-name">${this.escapeHtml(u.nickname)}</span>
                 </div>
             `).join('');
@@ -955,8 +955,9 @@ class RoomSocketManager {
             `Uploading ${file.name}… (0% — 0.0 MB / ${(file.size / 1024 / 1024).toFixed(1)} MB)`;
 
         const fd = new FormData();
-        fd.append('video', file);
         fd.append('roomCode', this.roomCode);
+        fd.append('userId', this.userId);
+        fd.append('video', file);
 
         try {
             const videoId = await new Promise((resolve, reject) => {
@@ -1009,6 +1010,11 @@ class RoomSocketManager {
 
     async endWatchSession() {
         if (!this.wtSessionVideoId) return;
+        // Only the session starter or the room host can end it (server enforces this too)
+        if (this.wtMode !== 'host' && !this.isHost) {
+            this.showToast('Only the person who started the session or the host can end it', 'error');
+            return;
+        }
         const vid = this.wtSessionVideoId;
         this.wtSessionVideoId = null;
         this.wtMode = 'none';
@@ -1017,7 +1023,11 @@ class RoomSocketManager {
         this.socket.emit('session-video-end');
 
         // Delete the file from the server
-        await fetch(`/api/session-video/${vid}`, { method: 'DELETE' }).catch(() => {});
+        await fetch(`/api/session-video/${vid}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: this.userId })
+        }).catch(() => {});
 
         // Reset player
         this.audioPlayer.reset();
@@ -1118,10 +1128,15 @@ class RoomSocketManager {
         return `${Math.floor(s / 60)}:${Math.floor(s % 60).toString().padStart(2, '0')}`;
     }
 
+    // Escapes for both element content and quoted attributes
     escapeHtml(text) {
-        const d = document.createElement('div');
-        d.textContent = text;
-        return d.innerHTML;
+        return String(text ?? '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    safeColor(c) {
+        return /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#00f59b';
     }
 
     showToast(message, type = 'info') {

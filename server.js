@@ -26,12 +26,31 @@ try {
 const os = require('os');
 
 // ── Cloudinary config ──────────────────────────────────────────
-const CLOUD_NAME   = process.env.CLOUDINARY_CLOUD_NAME || 'lu9erudm';
-const CLOUD_KEY    = process.env.CLOUDINARY_API_KEY    || '643732913946747';
-const CLOUD_SECRET = process.env.CLOUDINARY_API_SECRET || 'WHCHLt3jmNN7iVJ8rmuM_7QZAdg';
+// Credentials come from the environment only — never commit them.
+const CLOUD_NAME   = process.env.CLOUDINARY_CLOUD_NAME;
+const CLOUD_KEY    = process.env.CLOUDINARY_API_KEY;
+const CLOUD_SECRET = process.env.CLOUDINARY_API_SECRET;
 
+if (!CLOUD_NAME || !CLOUD_KEY || !CLOUD_SECRET) {
+  console.warn('⚠️  CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET not set — uploads and the library will not work.');
+}
 cloudinary.config({ cloud_name: CLOUD_NAME, api_key: CLOUD_KEY, api_secret: CLOUD_SECRET, secure: true });
-console.log('☁️  Cloudinary cloud:', CLOUD_NAME);
+console.log('☁️  Cloudinary cloud:', CLOUD_NAME || '(not configured)');
+
+// Library deletion is an admin action. Set ADMIN_TOKEN to enable it;
+// clients send it in the X-Admin-Token header.
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+if (!ADMIN_TOKEN) {
+  console.warn('⚠️  ADMIN_TOKEN not set — deleting songs from the library is disabled.');
+}
+
+function isAdminRequest(req) {
+  const given = req.get('x-admin-token') || '';
+  if (!ADMIN_TOKEN || given.length !== ADMIN_TOKEN.length) return false;
+  return require('crypto').timingSafeEqual(Buffer.from(given), Buffer.from(ADMIN_TOKEN));
+}
+
+const isFiniteNonNeg = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 const app = express();
 const server = http.createServer(app);
@@ -156,7 +175,8 @@ app.post('/api/session-upload', sessionUpload.single('video'), async (req, res) 
     duration,
     mimeType,
     uploadedAt: Date.now(),
-    roomCode: req.body.roomCode || null
+    roomCode: req.body.roomCode || null,
+    uploadedBy: req.body.userId || null
   });
 
   // Auto-delete after 6 hours regardless
@@ -213,8 +233,16 @@ app.get('/api/session-video/:videoId', (req, res) => {
   }
 });
 
-// Delete session video manually (e.g. host ends session)
+// Delete session video manually — only its uploader or the room host may do this
 app.delete('/api/session-video/:videoId', async (req, res) => {
+  const v = sessionVideos.get(req.params.videoId);
+  if (!v) return res.json({ success: true });
+  const userId = req.body && req.body.userId;
+  const room = v.roomCode ? rooms.get(v.roomCode) : null;
+  const allowed = userId && (userId === v.uploadedBy || (room && room.hostId === userId));
+  if (!allowed) {
+    return res.status(403).json({ success: false, message: 'Only the uploader or room host can delete this video' });
+  }
   await deleteSessionVideo(req.params.videoId);
   res.json({ success: true });
 });
@@ -284,8 +312,9 @@ class Room {
   addUser(userId, meta = {}) {
     this.users.add(userId);
     this.userMeta.set(userId, {
-      nickname: meta.nickname || `Listener`,
-      color: meta.color || '#00f59b'
+      nickname: String(meta.nickname || 'Listener').slice(0, 32),
+      // Only accept hex colours — this value ends up in a style attribute on every client
+      color: /^#[0-9a-f]{3,8}$/i.test(meta.color || '') ? meta.color : '#00f59b'
     });
   }
 
@@ -440,9 +469,9 @@ class Room {
   }
 
   getState() {
+    // hostId is deliberately NOT included: it is the host's credential.
     return {
       code: this.code,
-      hostId: this.hostId,
       users: Array.from(this.users),
       userList: this.getUserList(),
       queue: this.queue,
@@ -932,6 +961,13 @@ app.get('/api/library', (req, res) => {
 });
 
 app.delete('/api/library/:songId', async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({
+      success: false,
+      code: 'admin_required',
+      message: ADMIN_TOKEN ? 'Admin token required to delete songs' : 'Song deletion is disabled (ADMIN_TOKEN not set on server)'
+    });
+  }
   const { songId } = req.params;
   const song = songs.get(songId);
 
@@ -981,9 +1017,8 @@ app.get('/api/rooms', (req, res) => {
     isPlaying: room.isPlaying,
     queueLength: room.queue.length,
     createdAt: room.createdAt,
-    hostId: room.hostId,
     // Check if the requesting user is the host (if userId provided)
-    isHost: req.query.userId === room.hostId
+    isHost: !!req.query.userId && req.query.userId === room.hostId
   }));
   
   res.json({
@@ -1090,7 +1125,8 @@ io.on('connection', (socket) => {
     socket.emit('room-joined', {
       success: true,
       room: room.getState(),
-      yourUserId: userId
+      yourUserId: userId,
+      isHost: !!userId && userId === room.hostId
     });
     
     // Notify other users
@@ -1155,7 +1191,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const result = room.addToQueue({ ...song, addedBy: user.userId });
+    // addedBy is broadcast to the room, so use the nickname, never the userId
+    const result = room.addToQueue({ ...song, addedBy: user.nickname });
 
     if (!result.added) {
       socket.emit('error', { message: 'Song already in queue (duplicates blocked)' });
@@ -1229,14 +1266,15 @@ io.on('connection', (socket) => {
   });
   
   socket.on('seek', (data) => {
-    const { time } = data;
+    const time = data && data.time;
     const room = rooms.get(socket.currentRoom);
-    
+
     if (!room) {
       socket.emit('error', { message: 'Not in a room' });
       return;
     }
-    
+    if (!isFiniteNonNeg(time)) return;
+
     room.seek(time);
     
     io.to(socket.currentRoom).emit('seek-update', {
@@ -1320,6 +1358,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(socket.currentRoom);
     if (!room) return;
     const q = room.queue;
+    if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) return;
     if (fromIndex < 0 || toIndex < 0 || fromIndex >= q.length || toIndex >= q.length) return;
     const [moved] = q.splice(fromIndex, 1);
     q.splice(toIndex, 0, moved);
@@ -1356,16 +1395,28 @@ io.on('connection', (socket) => {
     if (!room) return;
 
     // Verify video exists on disk
-    if (!sessionVideos.has(videoId)) {
+    const sessionMeta = sessionVideos.get(videoId);
+    if (!sessionMeta) {
       socket.emit('error', { message: 'Session video not found' });
+      return;
+    }
+
+    // Only the uploader can start a session with their video
+    if (sessionMeta.uploadedBy && sessionMeta.uploadedBy !== socket.userId) {
+      socket.emit('error', { message: 'You can only start a session with a video you uploaded' });
+      return;
+    }
+
+    // Don't let someone else replace a running session (owner or host may)
+    if (room.sessionVideo && room.sessionVideo.ownerId !== socket.userId && room.hostId !== socket.userId) {
+      socket.emit('error', { message: 'A Watch Together session is already running' });
       return;
     }
 
     // Store on room so late-joiners can receive it via sync-request
     // Use the ffprobe-measured duration from the upload, not the client-provided value
-    const sessionMeta = sessionVideos.get(videoId);
-    const realDuration = sessionMeta ? sessionMeta.duration : (duration || 0);
-    room.sessionVideo = { videoId, filename, duration: realDuration };
+    const realDuration = sessionMeta.duration || duration || 0;
+    room.sessionVideo = { videoId, filename, duration: realDuration, ownerId: socket.userId };
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
     room.sessionLastUpdate = Date.now();
@@ -1413,9 +1464,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('session-video-seek', (data) => {
-    const { time } = data;
+    const time = data && data.time;
     const room = rooms.get(socket.currentRoom);
     if (!room || !room.sessionVideo) return;
+    if (!isFiniteNonNeg(time)) return;
     room.sessionCurrentTime = time;
     room.sessionLastUpdate = Date.now();
     io.to(socket.currentRoom).emit('session-playback-state', {
@@ -1427,7 +1479,11 @@ io.on('connection', (socket) => {
 
   socket.on('session-video-end', () => {
     const room = rooms.get(socket.currentRoom);
-    if (!room) return;
+    if (!room || !room.sessionVideo) return;
+    if (room.sessionVideo.ownerId !== socket.userId && room.hostId !== socket.userId) {
+      socket.emit('error', { message: 'Only the person who started the session or the host can end it' });
+      return;
+    }
     room.sessionVideo = null;
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
