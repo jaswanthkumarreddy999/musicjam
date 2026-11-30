@@ -250,23 +250,42 @@ app.delete('/api/session-video/:videoId', async (req, res) => {
 // ── Persistent song metadata — backed by Cloudinary raw asset ──
 const SONGS_DB_PUBLIC_ID = 'musicjam/songs-db';
 
+// Saving is only safe once we know what is already stored. If the load failed
+// (network error, missing config), saving would overwrite the real DB with
+// a partial or empty list — so saving stays disabled until a load succeeds.
+let songsDbLoaded = false;
+
 async function loadSongsFromDB() {
+  if (!CLOUD_NAME) {
+    console.error('❌ Song DB not loaded: CLOUDINARY_CLOUD_NAME is not set');
+    return;
+  }
   try {
     const url = cloudinary.url(SONGS_DB_PUBLIC_ID, { resource_type: 'raw', secure: true });
     const res = await fetch(url + '?t=' + Date.now());
     if (res.ok) {
       const songsData = await res.json();
-      for (const song of songsData) songs.set(song.id, song);
+      for (const song of songsData) if (!songs.has(song.id)) songs.set(song.id, song);
+      songsDbLoaded = true;
       console.log(`Loaded ${songs.size} songs from Cloudinary DB`);
       return;
     }
-    console.log('Cloudinary DB not found, starting fresh');
+    if (res.status === 404) {
+      songsDbLoaded = true; // genuinely no DB yet — safe to create one
+      console.log('Cloudinary DB not found, starting fresh');
+      return;
+    }
+    console.error(`❌ Could not load Cloudinary DB: HTTP ${res.status}`);
   } catch (e) {
-    console.log('Could not load Cloudinary DB:', e.message);
+    console.error('❌ Could not load Cloudinary DB:', e.message);
   }
 }
 
 async function saveSongsToDB() {
+  if (!songsDbLoaded) {
+    console.error('❌ Not saving song DB: it was never loaded successfully (would overwrite stored songs)');
+    return;
+  }
   try {
     const json = JSON.stringify(Array.from(songs.values()), null, 2);
     await uploadToCloudinary(Buffer.from(json), {
@@ -939,7 +958,9 @@ app.get('/api/upload/status/:jobId', (req, res) => {
 });
 
 
-app.get('/api/library', (req, res) => {
+app.get('/api/library', async (req, res) => {
+  // If the startup load failed (e.g. Cloudinary briefly unreachable), try again
+  if (!songsDbLoaded) await loadSongsFromDB();
   const library = Array.from(songs.values()).sort((a, b) => b.uploadedAt - a.uploadedAt);
   
   // Calculate total storage used
@@ -1069,6 +1090,24 @@ app.delete('/api/rooms/:code', (req, res) => {
 
 // Files are served directly from Cloudinary — no local file route needed
 
+// Send the room's active Watch Together session (if any) to one socket
+function emitSessionState(socket, room) {
+  if (!room.sessionVideo) return;
+  const liveTime = room.sessionIsPlaying
+    ? room.sessionCurrentTime + (Date.now() - room.sessionLastUpdate) / 1000
+    : room.sessionCurrentTime;
+  socket.emit('session-video-loaded', {
+    videoId: room.sessionVideo.videoId,
+    filename: room.sessionVideo.filename,
+    duration: room.sessionVideo.duration
+  });
+  socket.emit('session-playback-state', {
+    isPlaying: room.sessionIsPlaying,
+    currentTime: liveTime,
+    timestamp: Date.now()
+  });
+}
+
 // Socket.IO handling with error protection
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
@@ -1128,6 +1167,9 @@ io.on('connection', (socket) => {
       yourUserId: userId,
       isHost: !!userId && userId === room.hostId
     });
+
+    // Late joiners must learn about a Watch Together session that is already running
+    emitSessionState(socket, room);
     
     // Notify other users
     socket.to(roomCode).emit('user-joined', {
@@ -1157,21 +1199,7 @@ io.on('connection', (socket) => {
     });
 
     // Also send session video state if active
-    if (room.sessionVideo) {
-      const liveTime = room.sessionIsPlaying
-        ? room.sessionCurrentTime + (Date.now() - room.sessionLastUpdate) / 1000
-        : room.sessionCurrentTime;
-      socket.emit('session-video-loaded', {
-        videoId: room.sessionVideo.videoId,
-        filename: room.sessionVideo.filename,
-        duration: room.sessionVideo.duration
-      });
-      socket.emit('session-playback-state', {
-        isPlaying: room.sessionIsPlaying,
-        currentTime: liveTime,
-        timestamp: Date.now()
-      });
-    }
+    emitSessionState(socket, room);
   });
   
   socket.on('add-to-queue', (data) => {

@@ -292,6 +292,8 @@ class AudioPlayer {
         });
         el.addEventListener('error', () => {
             if (el !== this.media) return;
+            // Clearing the source (reset / media switch) is not a playback failure
+            if (!el.getAttribute('src') && !this._hlsInstance) return;
             this.socketManager.showToast('Playback error', 'error');
         });
         el.addEventListener('waiting', () => {
@@ -336,7 +338,7 @@ class AudioPlayer {
             this.currentMediaType = 'video';
         } else {
             this.videoEl.pause();
-            if (this.videoEl) this.videoEl.src = '';
+            if (this.videoEl) { this.videoEl.removeAttribute('src'); this.videoEl.load(); }
             // Show audio vinyl view
             if (audioDisplay) audioDisplay.classList.remove('hidden');
             if (videoDisplay) videoDisplay.classList.add('hidden');
@@ -632,7 +634,8 @@ class AudioPlayer {
             this._hlsInstance = null;
         }
         this.isSessionVideo = false;
-        [this.audioEl, this.videoEl].forEach(el => { el.src = ''; el.load(); });
+        // removeAttribute (not src = '') so the element doesn't try to load the page URL
+        [this.audioEl, this.videoEl].forEach(el => { el.removeAttribute('src'); el.load(); });
         const audioDisplay  = document.getElementById('audio-display');
         const videoDisplay  = document.getElementById('video-display');
         const audioPlayerEl = document.getElementById('audio-player');
