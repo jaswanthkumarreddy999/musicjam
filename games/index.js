@@ -20,6 +20,7 @@ const { v4: uuidv4 } = require('uuid');
 const registry = new Map();
 function register(def) { registry.set(def.id, def); }
 register(require('./typing-duel'));
+register(require('./type-climb'));
 
 const COUNTDOWN_MS = 3000;
 
