@@ -83,6 +83,8 @@ class RoomSocketManager {
             this.initializeSocket();
             this.loadMusicLibrary();
             this.audioPlayer = new AudioPlayer(this);
+            // Let add-ons (the Games hub) attach to this room's socket
+            window.dispatchEvent(new CustomEvent('musicjam:socket', { detail: { socket: this.socket } }));
         };
 
         confirmBtn.addEventListener('click', confirm);

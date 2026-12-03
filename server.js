@@ -127,6 +127,9 @@ const upload = multer({
 const rooms = new Map();
 const songs = new Map();
 const users = new Map(); // socketId -> { userId, roomCode, nickname, color }
+// Mini-games (one per room) — see games/index.js
+const { createGameManager } = require('./games');
+const gamesManager = createGameManager(io, code => rooms.get(code));
 const transcodeJobs = new Map(); // jobId -> { status: 'transcoding' | 'uploading' | 'completed' | 'failed', progress: 0, song: null, error: null }
 
 // ── Session (ephemeral) videos — Watch Together ────────────────
@@ -960,6 +963,11 @@ app.get('/api/upload/status/:jobId', (req, res) => {
 });
 
 
+// Catalogue of available mini-games (names, player counts, settings)
+app.get('/api/games', (req, res) => {
+  res.json({ success: true, games: require('./games').catalog() });
+});
+
 app.get('/api/library', async (req, res) => {
   // If the startup load failed (e.g. Cloudinary briefly unreachable), try again
   if (!songsDbLoaded) await loadSongsFromDB();
@@ -1078,6 +1086,7 @@ app.delete('/api/rooms/:code', (req, res) => {
   
   // Remove all users from the room
   io.socketsLeave(code);
+  gamesManager.disposeRoom(code);
   
   // Delete the room
   rooms.delete(code);
@@ -1113,6 +1122,7 @@ function emitSessionState(socket, room) {
 // Socket.IO handling with error protection
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
+  gamesManager.attachSocket(socket);
   
   socket.on('join-room', (data) => {
     const { roomCode, userId, nickname, color } = data;
@@ -1130,6 +1140,7 @@ io.on('connection', (socket) => {
       if (meta.userId === userId && existingSocketId !== socket.id) {
         const existingSocket = io.sockets.sockets.get(existingSocketId);
         // Remove from room data
+        gamesManager.handleLeave(roomCode, existingSocketId);
         room.removeUser(existingSocketId);
         users.delete(existingSocketId);
         // Disconnect the stale socket silently
@@ -1143,6 +1154,7 @@ io.on('connection', (socket) => {
       socket.leave(socket.currentRoom);
       const prevRoom = rooms.get(socket.currentRoom);
       if (prevRoom) {
+        gamesManager.handleLeave(socket.currentRoom, socket.id);
         prevRoom.removeUser(socket.id);
         socket.to(socket.currentRoom).emit('user-left', {
           userId: socket.id,
@@ -1536,10 +1548,12 @@ io.on('connection', (socket) => {
     if (socket.currentRoom) {
       const room = rooms.get(socket.currentRoom);
       if (room) {
+        gamesManager.handleLeave(socket.currentRoom, socket.id);
         const isEmpty = room.removeUser(socket.id);
         
         if (isEmpty) {
           rooms.delete(socket.currentRoom);
+          gamesManager.disposeRoom(socket.currentRoom);
           console.log(`Room ${socket.currentRoom} deleted (empty)`);
         } else {
           socket.to(socket.currentRoom).emit('user-left', {
@@ -1594,6 +1608,7 @@ setInterval(() => {
   rooms.forEach((room, code) => {
     if (room.users.size === 0 && (now - room.createdAt) > oneHour) {
       rooms.delete(code);
+      gamesManager.disposeRoom(code);
       console.log(`Cleaned up inactive room: ${code}`);
     }
   });
