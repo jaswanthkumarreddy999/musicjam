@@ -617,7 +617,7 @@ body.games-open { overflow: hidden; }
 .gw-oc-fill { fill: var(--oc); }
 .gw-plant { width: 7.6%; transform: translate(-50%, -78%); }
 .gw-plant > svg { width: 100%; display: block; overflow: visible; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
-.gw-plant.face-left > svg, .gw-bug.face-left .gw-bug-body { transform: scaleX(-1); }
+.gw-plant.face-left > svg, .gw-bug.face-left .gw-bug-body > svg, .gw-dead-in.face-left > svg { transform: scaleX(-1); }
 .gw-plant.sprout > svg { animation: gwSprout .45s cubic-bezier(.3,1.6,.5,1); }
 @keyframes gwSprout { from { transform: scale(.2) translateY(30%); opacity: 0; } }
 .gw-plant.face-left.sprout > svg { animation-name: gwSproutL; }
@@ -636,7 +636,7 @@ body.games-open { overflow: hidden; }
 @keyframes gwRecoil { 30% { transform: translateX(-2px) scale(1.08, .92); } }
 .gw-crack { display: none; }
 .gw-plant.cracked1 .gw-crack1, .gw-plant.cracked2 .gw-crack2 { display: inline; }
-.gw-plant.hurt > svg, .gw-bug.hurt .gw-bug-body { animation: gwHurt .25s ease-out; }
+.gw-plant.hurt > svg, .gw-bug.hurt .gw-bug-body > svg { animation: gwHurt .25s ease-out; }
 .gw-plant.face-left.hurt > svg { animation-name: gwHurtL; }
 @keyframes gwHurt { 0% { filter: brightness(1.9) saturate(.4); } 100% { filter: none; } }
 @keyframes gwHurtL { 0% { filter: brightness(1.9) saturate(.4); transform: scaleX(-1); } 100% { filter: none; transform: scaleX(-1); } }
@@ -644,7 +644,6 @@ body.games-open { overflow: hidden; }
 .gw-bug { width: 8.4%; transform: translate(-50%, -84%); }
 .gw-bug-body svg { width: 100%; display: block; overflow: visible; filter: drop-shadow(0 2px 2px rgba(0,0,0,.3)); }
 .gw-bug .gw-bug-body { animation: gwWalk .5s ease-in-out infinite alternate; }
-.gw-bug.face-left .gw-bug-body { animation-name: gwWalkL; }
 @keyframes gwWalk { from { transform: translateY(0); } to { transform: translateY(-4%); } }
 @keyframes gwWalkL { from { transform: scaleX(-1) translateY(0); } to { transform: scaleX(-1) translateY(-4%); } }
 .gw-seg { animation: gwSeg .6s ease-in-out infinite alternate; }
@@ -776,4 +775,147 @@ body.games-open { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
     .gw-sway, .gw-wobble, .gw-fuse-shake, .gw-bug-body, .gw-seg, .gw-wings, .gw-hover, .gw-legs, .gw-drop { animation: none !important; }
+}
+
+/* ── Garden Wars: extra motion ── */
+.gw { position: relative; }
+.gw-flylayer { position: absolute; inset: 0; pointer-events: none; z-index: 200; overflow: visible; }
+.gw-flydrop { position: absolute; left: 0; top: 0; margin: -14px 0 0 -14px; display: flex; flex-direction: column; align-items: center; filter: drop-shadow(0 0 6px rgba(120,210,255,.9)); }
+.gw-flydrop span { font-size: 1.3rem; line-height: 1; }
+.gw-flydrop b { font-size: .72rem; color: #d6f5ff; text-shadow: 0 1px 2px rgba(0,30,60,.9); }
+.gw-dew.bump { animation: gwBump .35s ease-out; }
+@keyframes gwBump { 40% { transform: scale(1.14); box-shadow: 0 0 18px rgba(120,210,255,.8), inset 0 0 14px rgba(110,200,255,.3); } }
+
+/* Blinking eyes */
+.gw-eye { transform-box: fill-box; transform-origin: center; animation: gwBlink 5s infinite; }
+.gw-plant:nth-child(2n) .gw-eye, .gw-bug:nth-child(3n) .gw-eye { animation-duration: 6.3s; }
+.gw-plant:nth-child(3n) .gw-eye { animation-duration: 4.1s; }
+@keyframes gwBlink { 0%, 93%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+
+/* Board shakes */
+.gw-board.shake { animation: gwBoardShake .3s ease-out; }
+.gw-board.shake-big { animation: gwBoardShakeBig .5s ease-out; }
+@keyframes gwBoardShake { 25% { transform: translate(-2px, 1px); } 50% { transform: translate(2px, -1px); } 75% { transform: translate(-1px, 0); } }
+@keyframes gwBoardShakeBig { 15% { transform: translate(-5px, 2px) rotate(-.3deg); } 35% { transform: translate(5px, -2px) rotate(.3deg); } 55% { transform: translate(-3px, 1px); } 75% { transform: translate(2px, 0); } }
+
+/* Cloud shadows drifting over the lawn */
+.gw-clouds { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.gw-clouds i { position: absolute; width: 38%; height: 70%; border-radius: 50%; background: radial-gradient(ellipse, rgba(0,30,0,.22), transparent 65%); filter: blur(6px); }
+.gw-clouds i:first-child { top: -10%; animation: gwCloud 46s linear infinite; }
+.gw-clouds i:last-child { top: 40%; animation: gwCloud 64s linear infinite; animation-delay: -30s; }
+@keyframes gwCloud { from { left: -40%; } to { left: 105%; } }
+
+/* Butterflies */
+.gw-ambient { position: absolute; inset: 0; pointer-events: none; z-index: 85; overflow: hidden; }
+.gw-fly { position: absolute; width: 14px; height: 12px; }
+.gw-fly i { position: absolute; top: 0; width: 7px; height: 10px; border-radius: 60% 40% 50% 50%; transform-origin: 100% 60%; animation: gwFlutter .18s ease-in-out infinite alternate; }
+.gw-fly i:last-child { left: 7px; transform-origin: 0 60%; border-radius: 40% 60% 50% 50%; }
+.gw-fly.f1 i { background: radial-gradient(circle at 40% 40%, #fff3a8, #ffb648 70%); }
+.gw-fly.f2 i { background: radial-gradient(circle at 40% 40%, #e8f4ff, #8fb8ff 70%); }
+.gw-fly.f1 { animation: gwFlyA 26s ease-in-out infinite; }
+.gw-fly.f2 { animation: gwFlyB 34s ease-in-out infinite; animation-delay: -12s; }
+@keyframes gwFlutter { from { transform: scaleX(1); } to { transform: scaleX(.25); } }
+@keyframes gwFlyA {
+    0% { left: -4%; top: 20%; } 15% { left: 14%; top: 8%; } 30% { left: 30%; top: 30%; } 45% { left: 48%; top: 12%; }
+    60% { left: 66%; top: 38%; } 75% { left: 84%; top: 16%; } 100% { left: 106%; top: 26%; }
+}
+@keyframes gwFlyB {
+    0% { left: 104%; top: 70%; } 20% { left: 82%; top: 84%; } 40% { left: 60%; top: 62%; } 55% { left: 44%; top: 80%; }
+    70% { left: 26%; top: 58%; } 85% { left: 12%; top: 76%; } 100% { left: -6%; top: 66%; }
+}
+
+/* Snail slime trail */
+.gw-trail { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.gw-slime { position: absolute; width: 22px; height: 6px; margin: 4px 0 0 -11px; border-radius: 50%;
+    background: radial-gradient(ellipse, rgba(225,245,255,.55), rgba(190,230,255,.15) 60%, transparent 75%);
+    animation: gwSlime 2.6s ease-out forwards; }
+@keyframes gwSlime { from { opacity: 1; } to { opacity: 0; } }
+
+/* Particles */
+.gw-part { position: absolute; display: block; pointer-events: none; animation: gwPart .8s cubic-bezier(.3,.7,.5,1) forwards; }
+@keyframes gwPart {
+    0% { transform: translate(-50%, -50%) rotate(0); opacity: 1; }
+    60% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--dx) * 1.2), calc(-50% + var(--dy) * .4 + 14px)) rotate(var(--rot)); opacity: 0; }
+}
+.gw-fx-dirt { width: 5px; height: 4px; border-radius: 40%; background: #6b4423; box-shadow: inset -1px -1px 0 rgba(0,0,0,.3); }
+.gw-fx-dust { width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle, rgba(220,200,160,.8), transparent 70%); animation-duration: .7s; }
+.gw-fx-crumb { width: 3px; height: 3px; border-radius: 1px; background: #8fd16a; animation-duration: .55s; }
+.gw-fx-leaf { width: 7px; height: 4px; border-radius: 0 100% 0 100%; background: #5aa83f; animation-duration: 1s; }
+.gw-fx-splinter { width: 8px; height: 2.5px; border-radius: 1px; background: #f1e4c6; box-shadow: 0 0 0 .5px #b79b6b; animation-duration: .9s; }
+.gw-fx-ember { width: 4px; height: 4px; border-radius: 50%; background: #ffcf4a; box-shadow: 0 0 6px #ff7a2e; animation-duration: .9s; }
+.gw-fx-muzzle { width: 10px; height: 10px; margin-top: -2.6%; border-radius: 50%; animation: gwMuzzle .35s ease-out forwards; background: radial-gradient(circle, rgba(255,255,255,.9), rgba(180,240,140,.5) 50%, transparent 70%); }
+.gw-fx-muzzle.k-puff { background: radial-gradient(circle, rgba(255,255,255,.9), rgba(200,150,255,.55) 50%, transparent 70%); }
+.gw-fx-muzzle.k-frost { background: radial-gradient(circle, rgba(255,255,255,.95), rgba(170,235,255,.6) 50%, transparent 70%); }
+@keyframes gwMuzzle { from { transform: translate(-50%, -50%) scale(.4); opacity: 1; } to { transform: translate(-50%, -50%) scale(2.4); opacity: 0; } }
+.gw-fx-scorch {
+    width: 44%; height: 16%; margin-top: 1%;
+    transform: translate(0, -50%); border-radius: 50%;
+    background: radial-gradient(ellipse at 20% 50%, rgba(40,20,5,.55), rgba(60,35,10,.3) 50%, transparent 72%);
+    animation: gwScorch 3.2s ease-out forwards;
+}
+.gw-fx-scorch.toward-left { transform: translate(-100%, -50%); background: radial-gradient(ellipse at 80% 50%, rgba(40,20,5,.55), rgba(60,35,10,.3) 50%, transparent 72%); }
+@keyframes gwScorch { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+
+/* A defeated bug flips onto its back and drifts up */
+.gw-dead { position: absolute; width: 8.4%; transform: translate(-50%, -84%); pointer-events: none; }
+.gw-dead-in { animation: gwDead 1.2s ease-in forwards; }
+.gw-dead-in svg { width: 100%; display: block; overflow: visible; }
+.gw-dead-in * { animation: none !important; }
+@keyframes gwDead {
+    0% { transform: rotate(0) translateY(0); opacity: 1; filter: grayscale(0); }
+    30% { transform: rotate(180deg) translateY(10%); opacity: 1; filter: grayscale(.4); }
+    100% { transform: rotate(180deg) translateY(70%); opacity: 0; filter: grayscale(.8); }
+}
+
+/* Bugs: knockback, spawn, livelier walk cycles */
+.gw-bug { --kdir: -1; }
+.gw-bug.face-left { --kdir: 1; }
+.gw-bug-body.knock { animation: gwKnock .25s ease-out !important; }
+@keyframes gwKnock { 30% { transform: translateX(calc(var(--kdir) * 5px)) rotate(calc(var(--kdir) * 6deg)); } 100% { transform: none; } }
+.gw-bug.spawn .gw-bug-body { animation: gwSpawn .6s cubic-bezier(.3,1.5,.5,1) !important; }
+@keyframes gwSpawn { 0% { transform: scale(.2) translateY(40%); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
+.gw-seg { transform-box: fill-box; transform-origin: 50% 100%; }
+@keyframes gwSeg { 0% { transform: translateY(0) scale(1, 1); } 100% { transform: translateY(-2.5px) scale(.92, 1.08); } }
+.t-bee .gw-bug-body { animation: none; }
+.gw-hover { animation: gwHover8 1.4s ease-in-out infinite; }
+@keyframes gwHover8 { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.5px, -3px); } 50% { transform: translate(0, -5px); } 75% { transform: translate(-1.5px, -2px); } }
+.t-beetle .gw-bug-body { animation: gwRock .3s ease-in-out infinite alternate; }
+@keyframes gwRock { from { transform: rotate(-2deg) translateY(0); } to { transform: rotate(2deg) translateY(-3%); } }
+.t-snail .gw-bug-body { animation: gwStretch 1.1s ease-in-out infinite alternate; transform-origin: 50% 100%; }
+@keyframes gwStretch { from { transform: scaleX(1); } to { transform: scaleX(1.06) scaleY(.97); } }
+.t-snail .gw-head { animation: gwStalks 1.6s ease-in-out infinite alternate; transform-origin: 20% 100%; }
+@keyframes gwStalks { to { transform: rotate(-6deg); } }
+
+/* Plants: per-type shooting moves, pepper swells before it pops */
+.gw-plant.t-thorn.fire .gw-gun { animation: gwRecoilBig .3s ease-out; }
+@keyframes gwRecoilBig { 25% { transform: translateX(-3px) scale(1.12, .88); } 60% { transform: translateX(1px) scale(.96, 1.04); } }
+.gw-plant.t-puff.fire .gw-gun { animation: gwPuffSquash .32s ease-out; }
+@keyframes gwPuffSquash { 30% { transform: scale(1.12, .8); } 65% { transform: scale(.95, 1.08); } }
+.gw-plant.t-frost.fire .gw-gun { animation: gwFrostFlash .4s ease-out; }
+@keyframes gwFrostFlash { 30% { transform: rotate(-8deg) scale(1.1); filter: brightness(1.6) drop-shadow(0 0 4px #bff3ff); } }
+.gw-plant.t-pepper.fuse > svg { animation: gwSwell .9s ease-in forwards; }
+.gw-plant.t-pepper.fuse.face-left > svg { animation-name: gwSwellL; }
+@keyframes gwSwell { to { transform: scale(1.35); filter: brightness(1.4) saturate(1.4); } }
+@keyframes gwSwellL { from { transform: scaleX(-1); } to { transform: scaleX(-1.35) scaleY(1.35); filter: brightness(1.4) saturate(1.4); } }
+.gw-plant.t-lily .gw-sway { animation-duration: 3.4s; }
+.gw-plant.t-acorn.hurt > svg { animation: gwAcornHit .25s ease-out; }
+.gw-plant.t-acorn.face-left.hurt > svg { animation: gwAcornHitL .25s ease-out; }
+@keyframes gwAcornHit { 30% { transform: translateX(1.5px) rotate(3deg); filter: brightness(1.5); } }
+@keyframes gwAcornHitL { 0%, 100% { transform: scaleX(-1); } 30% { transform: scaleX(-1) translateX(1.5px) rotate(3deg); filter: brightness(1.5); } }
+
+/* Shots with trails and spin */
+.gw-shot.k-thorn::after { content: ''; position: absolute; right: 6px; top: -1px; width: 22px; height: 2px; transform: translateY(-50%); background: linear-gradient(90deg, transparent, rgba(170,240,120,.55)); border-radius: 2px; }
+.gw-shot.k-thorn.face-left::before { transform: translate(-50%, -50%) scaleX(-1); }
+.gw-shot.k-thorn.face-left::after { right: auto; left: 6px; background: linear-gradient(270deg, transparent, rgba(170,240,120,.55)); }
+.gw-shot.k-puff::before { animation: gwSpin .5s linear infinite; }
+@keyframes gwSpin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+.gw-shot.k-frost::before { animation: gwSpinIce .6s linear infinite; }
+@keyframes gwSpinIce { from { transform: translate(-50%, -50%) rotate(45deg); } to { transform: translate(-50%, -50%) rotate(405deg); } }
+.gw-shot.k-frost::after { content: ''; position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(circle, rgba(190,245,255,.45), transparent 65%); animation: gwGlow .3s ease-in-out infinite alternate; }
+@keyframes gwGlow { to { transform: translate(-50%, -50%) scale(1.4); opacity: .6; } }
+
+@media (prefers-reduced-motion: reduce) {
+    .gw-eye, .gw-clouds i, .gw-fly, .gw-fly i, .gw-board.shake, .gw-board.shake-big, .gw-shot::before, .gw-shot::after { animation: none !important; }
+    .gw-fly { display: none; }
 }

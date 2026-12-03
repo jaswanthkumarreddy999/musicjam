@@ -29,7 +29,8 @@
     // Plants face right (toward the enemy) and stand on y≈41.
     const soil = `<ellipse cx="20" cy="41" rx="12.5" ry="3.2" fill="rgba(70,40,15,.6)"/>
         <ellipse cx="20" cy="41" rx="13.5" ry="3.6" fill="none" class="gw-oc-stroke" stroke-width="1.3"/>`;
-    const eye = (x, y, r = 2.6) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x + r * 0.35}" cy="${y}" r="${r * 0.5}" fill="#141414"/><circle cx="${x + r * 0.5}" cy="${y - r * 0.35}" r="${r * 0.18}" fill="#fff"/>`;
+    // Eyes blink now and then (see .gw-eye in the CSS)
+    const eye = (x, y, r = 2.6) => `<g class="gw-eye"><circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x + r * 0.35}" cy="${y}" r="${r * 0.5}" fill="#141414"/><circle cx="${x + r * 0.5}" cy="${y - r * 0.35}" r="${r * 0.18}" fill="#fff"/></g>`;
     const PLANT_ART = {
         lily: `<svg viewBox="0 0 40 44">${soil}
             <path d="M20 41 Q6 39 3 29 Q13 30 20 39Z" fill="#3f9a34"/><path d="M20 41 Q34 39 37 29 Q27 30 20 39Z" fill="#4cae3e"/>
@@ -233,10 +234,16 @@
                             ${lawn}
                             <div class="gw-fence left">${fence}</div>
                             <div class="gw-fence right">${fence}</div>
+                            <div class="gw-trail"></div>
+                            <div class="gw-clouds"><i></i><i></i></div>
                             <div class="gw-lanehl hidden"></div>
                             <div class="gw-ghost hidden"></div>
                             <div class="gw-ents"></div>
                             <div class="gw-fx"></div>
+                            <div class="gw-ambient">
+                                <span class="gw-fly f1"><i></i><i></i></span>
+                                <span class="gw-fly f2"><i></i><i></i></span>
+                            </div>
                         </div>
                         <div class="gw-hedge bottom"></div>
                         <div class="gw-center-msg"></div>
@@ -249,12 +256,16 @@
                         <button class="gw-card gw-dig" data-kind="dig" data-id="dig" title="Shovel: dig up one of your plants (S)">${shovelArt}<span class="gw-card-name">Shovel</span></button>
                     </div>
                     <div class="gw-tip">Pick a plant and tap your garden, or pick a bug and tap a lane to attack.</div>
+                    <div class="gw-flylayer"></div>
                 </div>`;
 
             this.q = s => el.querySelector(s);
             this.field = this.q('.gw-field');
             this.ents = this.q('.gw-ents');
             this.fx = this.q('.gw-fx');
+            this.trail = this.q('.gw-trail');
+            this.synced = false;      // first sync draws what exists without "new" effects
+            this.lastTrail = 0;
 
             const card = (d, kind) => `
                 <button class="gw-card" data-kind="${kind}" data-id="${d.id}" title="${d.name} — ${d.tip} (${d.key})">
@@ -342,6 +353,7 @@
         // ── Entities ──
         syncEntities(s) {
             const seen = new Set();
+            const fresh = this.synced; // only animate arrivals after the first sync
             const put = (key, kind, make) => {
                 seen.add(key);
                 let n = this.nodes.get(key);
@@ -349,68 +361,114 @@
                     const el = document.createElement('div');
                     make(el);
                     this.ents.appendChild(el);
-                    n = { el, kind };
+                    n = { el, kind, isNew: true };
                     this.nodes.set(key, n);
-                }
+                } else n.isNew = false;
                 return n;
             };
+            const laneY = l => (l + 0.5) * 20;
 
             for (const p of s.plants) {
                 const n = put(`p${p.id}`, 'plant', el => {
-                    el.className = `gw-ent gw-plant t-${p.t} sprout`;
+                    el.className = `gw-ent gw-plant t-${p.t}${fresh ? ' sprout' : ''}`;
                     el.innerHTML = PLANT_ART[p.t] + '<span class="gw-hp"><i></i></span>';
                     el.style.setProperty('--oc', this.colors[p.o]);
                     el.style.left = `${this.vx(this.plantX(p.o, p.c))}%`;
-                    el.style.top = `${(p.l + 0.5) * 20}%`;
+                    el.style.top = `${laneY(p.l)}%`;
                     el.style.zIndex = 10 + p.l * 10;
                     el.classList.toggle('face-left', this.flip ? p.o === 0 : p.o === 1);
                     setTimeout(() => el.classList.remove('sprout'), 450);
                     this.lastShot.set(p.id, p.sa);
                 });
+                n.lane = p.l; n.px = this.plantX(p.o, p.c); n.owner = p.o; n.type = p.t;
+                if (n.isNew && fresh) this.burst('gw-fx-dirt', this.vx(n.px), laneY(p.l), 7);
                 this.setHp(n.el, `p${p.id}`, p.hp, p.m);
                 if (p.t === 'acorn') {
                     n.el.classList.toggle('cracked1', p.hp / p.m < 0.66);
                     n.el.classList.toggle('cracked2', p.hp / p.m < 0.33);
                 }
+                if (p.t === 'pepper' && p.fx) n.el.classList.add('fuse');
                 if (p.sa && this.lastShot.get(p.id) !== p.sa) {
                     n.el.classList.remove('fire'); void n.el.offsetWidth; n.el.classList.add('fire');
                     this.lastShot.set(p.id, p.sa);
+                    // Little puff at the mouth, toward the enemy
+                    const face = (p.o === 0 ? 1 : -1) * (this.flip ? -1 : 1);
+                    this.spawnFx(`gw-fx-muzzle k-${p.t}`, this.vx(n.px) + face * 3.6, laneY(p.l));
                 }
             }
 
+            const now = performance.now();
+            const dropTrail = now - this.lastTrail > 380;
+            if (dropTrail) this.lastTrail = now;
             for (const b of s.bugs) {
+                const dir = (b.o === 0 ? 1 : -1) * (this.flip ? -1 : 1); // on screen
                 const n = put(`b${b.id}`, 'bug', el => {
-                    el.className = `gw-ent gw-bug t-${b.t}`;
+                    el.className = `gw-ent gw-bug t-${b.t}${fresh ? ' spawn' : ''}`;
                     el.innerHTML = `<div class="gw-bug-body">${BUG_ART[b.t]}</div><span class="gw-hp"><i></i></span>`;
                     el.style.setProperty('--oc', this.colors[b.o]);
-                    el.style.top = `${(b.l + 0.5) * 20}%`;
+                    el.style.top = `${laneY(b.l)}%`;
                     el.style.zIndex = 11 + b.l * 10;
-                    // Face the way it walks on screen
-                    const dir = (b.o === 0 ? 1 : -1) * (this.flip ? -1 : 1);
                     el.classList.toggle('face-left', dir < 0);
+                    setTimeout(() => el.classList.remove('spawn'), 600);
                 });
-                n.x = b.x; n.v = b.v;
+                n.x = b.x; n.v = b.v; n.lane = b.l; n.dir = dir; n.type = b.t;
+                if (n.isNew && fresh) this.burst('gw-fx-dust', this.vx(b.x), laneY(b.l), 5);
                 n.el.classList.toggle('eat', !!b.e);
                 n.el.classList.toggle('slow', !!b.s);
                 this.setHp(n.el, `b${b.id}`, b.hp, b.m);
+                // Munching sends crumbs flying; snails leave a shiny trail
+                if (b.e && Math.random() < 0.7) this.burst('gw-fx-crumb', this.vx(b.x) + dir * 3.2, laneY(b.l) - 2, 2);
+                if (b.t === 'snail' && !b.e && dropTrail) this.slime(this.vx(b.x) - dir * 2.5, laneY(b.l));
             }
 
             for (const sh of s.shots) {
                 const n = put(`s${sh.id}`, 'shot', el => {
                     el.className = `gw-ent gw-shot k-${sh.k}`;
-                    el.style.top = `${(sh.l + 0.5) * 20}%`;
+                    el.style.top = `${laneY(sh.l)}%`;
                     el.style.zIndex = 12 + sh.l * 10;
+                    if ((sh.o === 0) === this.flip) el.classList.add('face-left');
                 });
                 n.x = sh.x; n.v = SHOT_SPEED * (sh.o === 0 ? 1 : -1);
             }
 
             for (const [key, n] of this.nodes) {
                 if (seen.has(key)) continue;
-                if (n.kind === 'plant') this.lastShot.delete(Number(key.slice(1)));
+                if (n.kind === 'plant') {
+                    this.lastShot.delete(Number(key.slice(1)));
+                    if (n.type !== 'pepper') this.burst('gw-fx-dirt', this.vx(n.px), laneY(n.lane), 6);
+                }
                 n.el.remove();
                 this.nodes.delete(key);
                 this.lastHp.delete(key);
             }
+            this.synced = true;
+        },
+
+        // A handful of particles flying out from a point
+        burst(cls, xPct, yPct, count) {
+            for (let k = 0; k < count; k++) {
+                const d = document.createElement('i');
+                d.className = `gw-part ${cls}`;
+                d.style.left = `${xPct}%`;
+                d.style.top = `${yPct}%`;
+                const ang = -Math.PI * (0.1 + Math.random() * 0.8); // mostly upward
+                const dist = 10 + Math.random() * 22;
+                d.style.setProperty('--dx', `${Math.round(Math.cos(ang) * dist)}px`);
+                d.style.setProperty('--dy', `${Math.round(Math.sin(ang) * dist)}px`);
+                d.style.setProperty('--rot', `${Math.round(Math.random() * 360)}deg`);
+                d.style.animationDelay = `${Math.round(Math.random() * 60)}ms`;
+                this.fx.appendChild(d);
+                setTimeout(() => d.remove(), 900);
+            }
+        },
+
+        slime(xPct, yPct) {
+            const d = document.createElement('i');
+            d.className = 'gw-slime';
+            d.style.left = `${xPct}%`;
+            d.style.top = `${yPct}%`;
+            this.trail.appendChild(d);
+            setTimeout(() => d.remove(), 2600);
         },
 
         setHp(el, key, hp, max) {
@@ -564,33 +622,104 @@
         // ── One-off effects ──
         playEvents(s) {
             const me = this.me();
+            const lanePct = l => (l + 0.5) * 20;
             for (const ev of s.events) {
                 if (ev.id <= this.lastEventId) continue;
                 this.lastEventId = ev.id;
-                const lanePct = l => (l + 0.5) * 20;
                 if (ev.type === 'dew') {
-                    this.spawnFx('gw-fx-dew', this.vx(this.plantX(ev.owner, ev.col)), lanePct(ev.lane), `+${ev.amount}💧`);
+                    const x = this.vx(this.plantX(ev.owner, ev.col));
+                    if (ev.owner === me) this.flyDew(x, lanePct(ev.lane), ev.amount);
+                    else this.spawnFx('gw-fx-dew', x, lanePct(ev.lane), `+${ev.amount}💧`);
                 } else if (ev.type === 'hit') {
                     this.spawnFx(`gw-fx-hit k-${ev.kind}`, this.vx(ev.x), lanePct(ev.lane));
+                    this.knockBug(ev.lane, ev.x);
                 } else if (ev.type === 'pop') {
                     this.spawnFx('gw-fx-pop', this.vx(ev.x), lanePct(ev.lane));
+                    this.deadBug(ev.bug, ev.owner, this.vx(ev.x), lanePct(ev.lane));
                 } else if (ev.type === 'wilt') {
                     this.spawnFx('gw-fx-wilt', this.vx(this.plantX(ev.owner, ev.col)), lanePct(ev.lane));
+                    this.burst('gw-fx-leaf', this.vx(this.plantX(ev.owner, ev.col)), lanePct(ev.lane) - 4, 6);
                 } else if (ev.type === 'boom') {
-                    const fx = this.spawnFx('gw-fx-boom', this.vx(this.plantX(ev.owner, ev.col)), lanePct(ev.lane));
-                    fx.classList.toggle('toward-left', this.flip ? ev.owner === 0 : ev.owner === 1);
+                    const x = this.vx(this.plantX(ev.owner, ev.col));
+                    const left = this.flip ? ev.owner === 0 : ev.owner === 1;
+                    const fx = this.spawnFx('gw-fx-boom', x, lanePct(ev.lane));
+                    fx.classList.toggle('toward-left', left);
+                    const scorch = this.spawnFx('gw-fx-scorch', x, lanePct(ev.lane));
+                    scorch.classList.toggle('toward-left', left);
+                    for (let k = 0; k < 10; k++) this.burst('gw-fx-ember', x + (left ? -1 : 1) * k * 4, lanePct(ev.lane), 1);
+                    this.shake('big');
                     this.api.sound('shoot');
                 } else if (ev.type === 'fence') {
                     const side = (this.flip ? 1 - ev.owner : ev.owner) === 0 ? 'left' : 'right';
                     const f = this.q(`.gw-fence.${side}`);
                     f.classList.remove('struck'); void f.offsetWidth; f.classList.add('struck');
-                    this.spawnFx('gw-fx-fence', side === 'left' ? 1.5 : 98.5, lanePct(ev.lane), '💔');
+                    const fx = side === 'left' ? 1.5 : 98.5;
+                    this.spawnFx('gw-fx-fence', fx, lanePct(ev.lane), '💔');
+                    this.burst('gw-fx-splinter', fx, lanePct(ev.lane), 8);
+                    this.shake(ev.owner === me ? 'big' : 'small');
                     this.api.sound(ev.owner === me ? 'lose' : 'hit');
                 } else if (ev.type === 'nope' && ev.owner === me) {
                     this.tip(ev.msg);
                     this.api.sound('miss');
                 }
             }
+        },
+
+        shake(size) {
+            const b = this.q('.gw-board');
+            b.classList.remove('shake', 'shake-big'); void b.offsetWidth;
+            b.classList.add(size === 'big' ? 'shake-big' : 'shake');
+        },
+
+        // The bug that got hit jolts back a little (visual only)
+        knockBug(lane, x) {
+            let best = null, bestD = 6;
+            for (const n of this.nodes.values()) {
+                if (n.kind !== 'bug' || n.lane !== lane) continue;
+                const d = Math.abs(n.x - x);
+                if (d < bestD) { bestD = d; best = n; }
+            }
+            if (!best) return;
+            const body = best.el.querySelector('.gw-bug-body');
+            body.classList.remove('knock'); void body.offsetWidth; body.classList.add('knock');
+        },
+
+        // A defeated bug flips onto its back and floats away
+        deadBug(type, owner, xPct, yPct) {
+            if (!BUG_ART[type]) return;
+            const d = document.createElement('div');
+            d.className = 'gw-dead';
+            const dir = (owner === 0 ? 1 : -1) * (this.flip ? -1 : 1);
+            d.innerHTML = `<div class="gw-dead-in${dir < 0 ? ' face-left' : ''}">${BUG_ART[type]}</div>`;
+            d.style.left = `${xPct}%`;
+            d.style.top = `${yPct}%`;
+            d.style.setProperty('--oc', this.colors ? this.colors[owner] : '#888');
+            this.fx.appendChild(d);
+            setTimeout(() => d.remove(), 1300);
+        },
+
+        // Your lily's dew flies into your dew counter
+        flyDew(xPct, yPct, amount) {
+            const root = this.q('.gw'), layer = this.q('.gw-flylayer'), counter = this.q('.gw-dew');
+            const rr = root.getBoundingClientRect(), fr = this.field.getBoundingClientRect(), cr = counter.getBoundingClientRect();
+            const sx = fr.left - rr.left + fr.width * xPct / 100, sy = fr.top - rr.top + fr.height * yPct / 100 - fr.height * 0.08;
+            const ex = cr.left - rr.left + cr.width / 2, ey = cr.top - rr.top + cr.height / 2;
+            const mx = (sx + ex) / 2 + (Math.random() - 0.5) * 40, my = Math.min(sy, ey) - 50;
+            const d = document.createElement('div');
+            d.className = 'gw-flydrop';
+            d.innerHTML = `<span>💧</span><b>+${amount}</b>`;
+            layer.appendChild(d);
+            const anim = d.animate([
+                { transform: `translate(${sx}px, ${sy}px) scale(.4)`, opacity: 0 },
+                { transform: `translate(${sx}px, ${sy - 22}px) scale(1.15)`, opacity: 1, offset: 0.2 },
+                { transform: `translate(${mx}px, ${my}px) scale(1)`, opacity: 1, offset: 0.55 },
+                { transform: `translate(${ex}px, ${ey}px) scale(.5)`, opacity: 0.9 }
+            ], { duration: 1100, easing: 'cubic-bezier(.4,0,.6,1)' });
+            anim.onfinish = () => {
+                d.remove();
+                if (!this.el) return;
+                counter.classList.remove('bump'); void counter.offsetWidth; counter.classList.add('bump');
+            };
         },
 
         spawnFx(cls, xPct, yPct, text) {
