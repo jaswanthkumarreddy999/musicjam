@@ -35,6 +35,12 @@
 
         mount(el, api) {
             this.el = el;
+            // The view object is reused for every match (rematch), so clear
+            // everything from the previous round — especially the paragraph.
+            this.game = null;
+            this.words = null;
+            this.text = null;
+            this._statsAt = 0;
             this.wordIdx = 0;
             this.sentPos = 0;
             this.mistakes = 0;
@@ -96,9 +102,17 @@
                 return;
             }
 
-            if (!this.words) {
+            if (this.text !== s.text) {
+                // New paragraph: start typing from scratch
                 this.words = s.text.split(' ');
                 this.text = s.text;
+                this.wordIdx = 0;
+                this.sentPos = 0;
+                this.mistakes = 0;
+                this.inError = false;
+                this.finishedSent = false;
+                this.input.value = '';
+                this.input.classList.remove('bad');
             }
 
             // Move climbers
