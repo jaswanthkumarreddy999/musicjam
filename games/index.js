@@ -22,6 +22,7 @@ function register(def) { registry.set(def.id, def); }
 register(require('./typing-duel'));
 register(require('./type-climb'));
 register(require('./garden-wars'));
+register(require('./blade-spire'));
 
 const COUNTDOWN_MS = 3000;
 

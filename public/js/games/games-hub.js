@@ -360,6 +360,29 @@
                 else if (name === 'win') [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.18, 'triangle', 0.08, i * 0.12));
                 else if (name === 'lose') [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.22, 'triangle', 0.08, i * 0.15));
                 else if (name === 'miss') tone(300, 200, 0.15, 'sine', 0.05);
+                else if (name === 'thunk') { tone(220, 90, 0.07, 'triangle', 0.09); this.noise(0.04, 0.05, 2400); }
+                else if (name === 'boom') { this.noise(0.6, 0.35, 700); tone(120, 30, 0.5, 'sawtooth', 0.12); }
+                else if (name === 'power') [660, 880, 1175, 1568].forEach((f, i) => tone(f, f * 1.02, 0.1, 'sine', 0.07, i * 0.06));
+                else if (name === 'whoosh') { this.noise(0.7, 0.12, 1800); tone(200, 900, 0.6, 'sine', 0.05); }
+                else if (name === 'freeze') [1568, 1319, 1047].forEach((f, i) => tone(f, f, 0.12, 'triangle', 0.05, i * 0.05));
+            } catch { /* audio not available */ }
+        }
+
+        // Filtered white noise — thuds, blasts and whooshes
+        noise(dur, vol, freq) {
+            try {
+                const ac = this.ac, t = ac.currentTime;
+                const len = Math.max(1, Math.floor(ac.sampleRate * dur));
+                const buf = ac.createBuffer(1, len, ac.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+                const src = ac.createBufferSource(), filt = ac.createBiquadFilter(), gn = ac.createGain();
+                src.buffer = buf;
+                filt.type = 'lowpass'; filt.frequency.value = freq;
+                gn.gain.setValueAtTime(vol, t);
+                gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
+                src.connect(filt).connect(gn).connect(ac.destination);
+                src.start(t);
             } catch { /* audio not available */ }
         }
     }
