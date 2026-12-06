@@ -1188,6 +1188,8 @@ class RoomSocketManager {
 
     handleKeyboardShortcuts(e) {
         if (e.target.tagName.toLowerCase() === 'input') return;
+        // Games use Space and other keys as controls while their panel is open
+        if (window.gamesHub && window.gamesHub.open) return;
         switch (e.code) {
             case 'Space': e.preventDefault(); this.audioPlayer.handlePlayPause(); break;
             case 'ArrowRight': if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.nextSong(); } break;
