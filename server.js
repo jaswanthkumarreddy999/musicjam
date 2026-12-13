@@ -71,7 +71,10 @@ app.use(helmet({
       defaultSrc:    ["'self'"],
       styleSrc:      ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc:       ["'self'", "https://fonts.gstatic.com"],
-      scriptSrc:     ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+      // YouTube IFrame Player API (Watch Together with YouTube links)
+      scriptSrc:     ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net",
+                      "https://www.youtube.com", "https://s.ytimg.com"],
+      frameSrc:      ["'self'", "https://www.youtube.com", "https://www.youtube-nocookie.com"],
       scriptSrcAttr: ["'unsafe-inline'"],
       mediaSrc:      ["'self'", "blob:", "data:", "https://res.cloudinary.com"],
       imgSrc:        ["'self'", "data:", "https://res.cloudinary.com"],
@@ -1121,14 +1124,65 @@ function sessionLiveTime(room) {
   return dur > 0 ? Math.min(t, dur) : t;
 }
 
+// What clients need to load the session's video (an uploaded file or a YouTube video)
+function sessionLoadedPayload(sv) {
+  const payload = { videoId: sv.videoId, filename: sv.filename, duration: sv.duration };
+  if (sv.kind === 'youtube') { payload.kind = 'youtube'; payload.youtubeId = sv.youtubeId; }
+  return payload;
+}
+
+// Accepts youtube.com/watch?v=…, youtu.be/…, /shorts/…, /embed/…, /live/…
+// (www., m. and music. hosts) or a bare 11-character video ID.
+function parseYouTubeId(input) {
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  if (s.length > 500) return null;
+  const ID = /^[A-Za-z0-9_-]{11}$/;
+  if (ID.test(s)) return s;
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return null; }
+  const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') {
+    id = url.pathname.split('/')[1];
+  } else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (url.pathname === '/watch') id = url.searchParams.get('v');
+    else {
+      const m = url.pathname.match(/^\/(shorts|embed|live|v)\/([^/?#]+)/);
+      if (m) id = m[2];
+    }
+  }
+  return id && ID.test(id) ? id : null;
+}
+
+// Ask YouTube whether the video exists and may be embedded, and get its title.
+// Returns { ok, title } or { ok: false, message }. Network trouble is not fatal:
+// the player itself reports a video it cannot play.
+async function lookupYouTubeVideo(id) {
+  const watchUrl = `https://www.youtube.com/watch?v=${id}`;
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`,
+                            { signal: AbortSignal.timeout(6000) });
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, message: "This video's owner doesn't allow it to be played on other sites" };
+    }
+    if (res.status === 400 || res.status === 404) {
+      return { ok: false, message: 'Video not found — it may be private or deleted' };
+    }
+    if (res.ok) {
+      const info = await res.json();
+      return { ok: true, title: String(info.title || 'YouTube video').slice(0, 200) };
+    }
+  } catch (e) {
+    console.warn('YouTube lookup failed:', e.message);
+  }
+  return { ok: true, title: 'YouTube video' };
+}
+
 function emitSessionState(socket, room) {
   if (!room.sessionVideo) return;
   const liveTime = sessionLiveTime(room);
-  socket.emit('session-video-loaded', {
-    videoId: room.sessionVideo.videoId,
-    filename: room.sessionVideo.filename,
-    duration: room.sessionVideo.duration
-  });
+  socket.emit('session-video-loaded', sessionLoadedPayload(room.sessionVideo));
   socket.emit('session-playback-state', {
     isPlaying: room.sessionIsPlaying,
     currentTime: liveTime,
@@ -1497,6 +1551,61 @@ io.on('connection', (socket) => {
       duration: realDuration
     });
     console.log(`🎬 Session video loaded in room ${socket.currentRoom}: ${filename}`);
+  });
+
+  // Start a Watch Together session from a YouTube link. Everyone plays it in
+  // YouTube's own embedded player; the play/pause/seek sync is the same as
+  // for uploaded videos. Answers through the callback: { ok, message? }.
+  socket.on('session-youtube-load', async (data, cb) => {
+    const reply = (r) => { if (typeof cb === 'function') cb(r); };
+    const youtubeId = parseYouTubeId(data && data.url);
+    if (!youtubeId) return reply({ ok: false, message: "That doesn't look like a YouTube video link" });
+
+    const canStart = (room) => !room.sessionVideo ||
+      room.sessionVideo.ownerId === socket.userId || room.hostId === socket.userId;
+    let room = rooms.get(socket.currentRoom);
+    if (!room) return reply({ ok: false, message: 'Not in a room' });
+    if (!canStart(room)) return reply({ ok: false, message: 'A Watch Together session is already running' });
+
+    const info = await lookupYouTubeVideo(youtubeId);
+    if (!info.ok) return reply(info);
+
+    // The lookup took a moment: check the room again
+    room = rooms.get(socket.currentRoom);
+    if (!room) return reply({ ok: false, message: 'Not in a room' });
+    if (!canStart(room)) return reply({ ok: false, message: 'A Watch Together session is already running' });
+
+    // Replacing an uploaded video: its file is no longer needed
+    if (room.sessionVideo && room.sessionVideo.kind !== 'youtube') {
+      deleteSessionVideo(room.sessionVideo.videoId);
+    }
+
+    room.sessionVideo = {
+      videoId: `yt-${uuidv4()}`,
+      kind: 'youtube',
+      youtubeId,
+      filename: info.title,
+      duration: 0, // reported by the starter's player once it loads
+      ownerId: socket.userId
+    };
+    room.sessionIsPlaying = false;
+    room.sessionCurrentTime = 0;
+    room.sessionLastUpdate = Date.now();
+
+    io.to(socket.currentRoom).emit('session-video-loaded', sessionLoadedPayload(room.sessionVideo));
+    reply({ ok: true });
+    console.log(`▶️  YouTube session in room ${socket.currentRoom}: ${youtubeId} "${info.title}"`);
+  });
+
+  // The server can't measure a YouTube video's length, so the person who
+  // started the session reports it once their player knows it
+  socket.on('session-video-duration', (data) => {
+    const room = rooms.get(socket.currentRoom);
+    const sv = room && room.sessionVideo;
+    if (!sv || sv.kind !== 'youtube' || sv.duration > 0) return;
+    if (sv.ownerId !== socket.userId && room.hostId !== socket.userId) return;
+    const d = data && data.duration;
+    if (isFiniteNonNeg(d) && d > 0 && d < 24 * 3600) sv.duration = d;
   });
 
   socket.on('session-video-play', () => {

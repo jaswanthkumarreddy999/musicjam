@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Room - MusicJam</title>
     <link rel="stylesheet" href="/css/style.css?v=3.2">
-    <link rel="stylesheet" href="/css/room.css?v=3.4">
+    <link rel="stylesheet" href="/css/room.css?v=3.5">
     <link rel="stylesheet" href="/css/games.css?v=1.5">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#1db954">
@@ -162,6 +162,11 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <!-- YouTube player (Watch Together with a YouTube link) -->
+                            <div class="yt-player-wrap hidden" id="yt-display">
+                                <div class="yt-player" id="yt-player"></div>
+                            </div>
                         </div>
 
                         <div class="audio-player" id="audio-player">
@@ -253,7 +258,7 @@
                         <div class="library-panel-header">
                             <h3>Library</h3>
                             <div class="library-header-btns">
-                                <button id="wt-toggle-btn" class="btn btn-watch btn-small" title="Watch Together — stream a movie/anime in sync">
+                                <button id="wt-toggle-btn" class="btn btn-watch btn-small" title="Watch Together — stream a movie, anime or YouTube video in sync">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                                         <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
                                     </svg>
@@ -285,6 +290,14 @@
                                     </div>
                                     <p class="wt-progress-text" id="wt-progress-text">Uploading…</p>
                                 </div>
+                                <form class="wt-yt-form" id="wt-yt-form" autocomplete="off">
+                                    <p class="wt-yt-label">or watch a YouTube video together</p>
+                                    <div class="wt-yt-row">
+                                        <input type="text" id="wt-yt-input" class="search-input" inputmode="url"
+                                               placeholder="Paste a YouTube link…" aria-label="YouTube link">
+                                        <button type="submit" id="wt-yt-btn" class="btn btn-watch btn-small">Watch</button>
+                                    </div>
+                                </form>
                             </div>
 
                             <!-- State: loaded — video ready, controls shown -->
@@ -418,7 +431,8 @@
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@latest/dist/hls.min.js"></script>
     <script src="/js/audio-player.js?v=3.6"></script>
-    <script src="/js/room.js?v=3.7"></script>
+    <script src="/js/youtube-player.js?v=1.4"></script>
+    <script src="/js/room.js?v=4.1"></script>
     <script src="/js/games/games-hub.js?v=1.2"></script>
     <script src="/js/games/typing-duel.js?v=1.1"></script>
     <script src="/js/games/type-climb.js?v=1.2"></script>

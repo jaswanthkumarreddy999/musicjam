@@ -42,6 +42,12 @@ A self-hosted, real-time listening room app — think Spotify Jam, but you bring
 - Re-sync on tab visibility change
 - Server-side 2-second debounce per song ID to prevent duplicate "song ended" firings
 
+### Watch Together
+- Watch a video in sync with the room: either **upload a file** (streamed from the server's disk, deleted when the session ends or after 6 hours) or **paste a YouTube link**
+- YouTube sessions use YouTube's official embedded player on every device, so nothing is uploaded. Play, pause and seek from YouTube's own controls are shared with the room too
+- Viewers are pulled back into line when they drift more than 0.35 s apart while playing, and to within a frame when paused; late joiners land at the current position
+- YouTube limits: each viewer sees their own ads (the app waits them out and re-syncs), and videos whose owners block embedding can't be played
+
 ### Queue management
 - Collaborative queue — anyone in the room can add songs from the library panel
 - Drag-to-reorder (HTML5 DnD) and one-click remove
@@ -185,9 +191,9 @@ musicjam/
 
 ### Socket.IO events
 
-**Client → Server:** `join-room`, `sync-request`, `play`, `pause`, `seek`, `next-song`, `prev-song`, `add-to-queue`, `remove-from-queue`, `reorder-queue`, `set-repeat-mode`, `set-auto-requeue`, `set-no-duplicates`
+**Client → Server:** `join-room`, `sync-request`, `play`, `pause`, `seek`, `next-song`, `prev-song`, `add-to-queue`, `remove-from-queue`, `reorder-queue`, `set-repeat-mode`, `set-auto-requeue`, `set-no-duplicates`, `session-video-load`, `session-youtube-load`, `session-video-duration`, `session-video-play`, `session-video-pause`, `session-video-seek`, `session-video-end`
 
-**Server → Client:** `room-joined`, `user-joined`, `user-left`, `playback-state`, `seek-update`, `queue-updated`, `repeat-mode-updated`, `room-settings-updated`, `library-updated`, `room-deleted`, `error`
+**Server → Client:** `room-joined`, `user-joined`, `user-left`, `playback-state`, `seek-update`, `queue-updated`, `repeat-mode-updated`, `room-settings-updated`, `library-updated`, `room-deleted`, `session-video-loaded`, `session-playback-state`, `session-video-ended`, `error`
 
 ---
 
