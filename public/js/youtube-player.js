@@ -101,6 +101,7 @@ class YouTubeMedia {
         this._expect = null;
         this._intent = 'pause';
         this._seekStartsPlay = false;
+        this._rate = 1;
         if (this.container) this.container.innerHTML = '';
     }
 
@@ -137,6 +138,17 @@ class YouTubeMedia {
         if (!isFinite(t) || t < 0) return;
         if (!this._ready) { this._pendingSeek = t; return; }
         this._seek(t);
+    }
+    // Speed, used to close small sync gaps without a jump (which would buffer)
+    get playbackRate() { return this._rate || 1; }
+    set playbackRate(r) {
+        this._rate = r;
+        if (this._ready) { try { this.player.setPlaybackRate(r); } catch {} }
+    }
+    // Some players only offer 0.25 steps: true if a small change really took
+    get supportsFineRate() {
+        if (!this._ready) return false;
+        try { return Math.abs(this.player.getPlaybackRate() - this.playbackRate) < 0.001; } catch { return false; }
     }
     get volume() { return this._ready ? this.player.getVolume() / 100 : 1; }
     set volume(v) { if (this._ready) this.player.setVolume(Math.round(Math.max(0, Math.min(1, v)) * 100)); }
@@ -231,7 +243,7 @@ class YouTubeMedia {
         // with the new time already in place)
         const now = Date.now();
         const t = this.currentTime;
-        const expected = this._lastTime + (this._state === 1 ? (now - this._lastTick) / 1000 : 0);
+        const expected = this._lastTime + (this._state === 1 ? (now - this._lastTick) / 1000 * this.playbackRate : 0);
         const jumped = this._lastTick > 0 && Math.abs(t - expected) > 2;
 
         this._state = state;
@@ -302,7 +314,7 @@ class YouTubeMedia {
                 return;
             }
             const t = this.currentTime;
-            const expected = this._lastTime + (this._state === 1 ? (now - this._lastTick) / 1000 : 0);
+            const expected = this._lastTime + (this._state === 1 ? (now - this._lastTick) / 1000 * this.playbackRate : 0);
             const jumped = Math.abs(t - expected) > 2;
             if (jumped && now >= this._ownActionUntil && (this._state === 1 || this._state === 2)) {
                 this.onUserAction('seek', t);

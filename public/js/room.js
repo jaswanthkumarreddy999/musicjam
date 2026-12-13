@@ -423,6 +423,8 @@ class RoomSocketManager {
             }
 
             this.wtSessionVideoId = videoId;
+            this._wtRef = null; // the previous video's position no longer applies
+            this._wtJumpAt = 0;
 
             // Determine role BEFORE loading so the UI branch is correct
             const wasNone = this.wtMode === 'none';
@@ -515,27 +517,22 @@ class RoomSocketManager {
             // Lag-correct using the server clock (not this device's clock)
             const adjusted = isPlaying ? currentTime + ap.lagSince(timestamp) : currentTime;
 
-            // How far apart viewers may drift before being pulled back. Tighter than
-            // music: people watching together react to the same moment, and a
-            // half-second gap is noticeable. Paused: within about one frame.
-            const PLAY_DRIFT  = 0.35;
-            const PAUSE_DRIFT = 0.05;
+            // Remember where the room is; _wtDriftTick keeps this device in
+            // line with it every second without waiting for messages
+            this._wtRef = { isPlaying, currentTime, timestamp };
+            if (!this._wtDriftTimer) this._wtDriftTimer = setInterval(() => this._wtDriftTick(), 1000);
 
-            // Periodic heartbeat: only nudge position for viewers who are
-            // already playing and buffered. Never auto-start or re-show the
-            // join button (that would flicker every few seconds).
-            if (heartbeat) {
-                if (!media.paused && media.readyState >= 3 &&
-                    Math.abs(media.currentTime - adjusted) > PLAY_DRIFT) {
-                    ap.setTimeSafely(media, adjusted);
-                }
-                return;
-            }
+            // Periodic heartbeat: only refreshes the reference above. Never
+            // auto-start or re-show the join button (that would flicker).
+            if (heartbeat) return;
 
-            // Seek on drift — tighter when paused so everyone stops on the same frame
-            const threshold = isPlaying ? PLAY_DRIFT : PAUSE_DRIFT;
+            // Play, pause or skip: jump only for a real gap. Small gaps (devices
+            // starting a moment apart) are closed by _wtDriftTick through speed,
+            // because every jump makes the video buffer. Paused: within a frame.
+            const threshold = isPlaying ? this._wtHardGap(media) : 0.05;
             if (Math.abs(media.currentTime - adjusted) > threshold || media.readyState < 1) {
-                ap.setTimeSafely(media, adjusted);
+                if (isPlaying) this._wtJump(media, adjusted);
+                else { this._wtSetRate(media, 1); ap.setTimeSafely(media, adjusted); }
             }
             ap.markRemote();
 
@@ -584,6 +581,8 @@ class RoomSocketManager {
         // Session ended by its starter or the room host
         this.socket.on('session-video-ended', (data = {}) => {
             this.wtSessionVideoId = null;
+            this._wtRef = null;
+            if (this.audioPlayer.media) this._wtSetRate(this.audioPlayer.media, 1);
             this._wtTeardownYouTube();
             this.audioPlayer.reset();
             // Reset join button for the next session
@@ -1203,6 +1202,89 @@ class RoomSocketManager {
     }
 
     // Show the session's YouTube video in place of the music/video player
+    // ── Keeping viewers together smoothly ──
+    // Where the room's video should be right now
+    _wtTargetTime() {
+        const r = this._wtRef;
+        if (!r) return null;
+        if (!r.isPlaying) return r.currentTime;
+        const lag = Math.max(0, Math.min((this.audioPlayer.serverNow() - r.timestamp) / 1000, 15));
+        let t = r.currentTime + lag;
+        const d = this.audioPlayer.media && this.audioPlayer.media.duration;
+        if (d > 0) t = Math.min(t, d);
+        return t;
+    }
+
+    // Gaps bigger than this are fixed by jumping; smaller ones by speed.
+    // (A jump costs a stall of its own, longer on YouTube.)
+    _wtHardGap(media) { return media === this.yt ? 2.5 : 2.0; }
+
+    _wtSetRate(media, r) {
+        if (media && media.playbackRate !== r) { try { media.playbackRate = r; } catch {} }
+    }
+
+    // Jump to the room's position. A jump makes the video buffer, so aim a
+    // little ahead by how long this device's last jumps took to get going.
+    _wtJump(media, target) {
+        const isYT = media === this.yt;
+        const lead = media.paused ? 0 : (this._wtSeekLag ?? (isYT ? 0.5 : 0.25));
+        this._wtSetRate(media, 1);
+        this.audioPlayer.setTimeSafely(media, target + lead);
+        this._wtJumpAt = Date.now();
+        this._wtJumpLearned = false;
+        this._wtSteadySince = 0;
+    }
+
+    // Runs every second during a session
+    _wtDriftTick() {
+        const media = this.audioPlayer.media;
+        const r = this._wtRef;
+        if (!this.wtSessionVideoId || !media || !r) return;
+        const isYT = media === this.yt;
+        // Paused, buffering or showing an ad: nothing to correct
+        if (!r.isPlaying || media.paused || media.readyState < 3 || (isYT && media.inAd)) {
+            this._wtSetRate(media, 1);
+            this._wtSteadySince = 0;
+            return;
+        }
+        const now = Date.now();
+        if (!this._wtSteadySince) this._wtSteadySince = now;
+        if (now - this._wtSteadySince < 1500) return; // just started playing: let it settle
+
+        const target = this._wtTargetTime();
+        const drift = media.currentTime - target; // + ahead of the room, - behind
+        const abs = Math.abs(drift);
+
+        // First steady look after a jump: learn how far off it landed
+        if (this._wtJumpAt && !this._wtJumpLearned && now - this._wtJumpAt < 15000) {
+            this._wtJumpLearned = true;
+            const base = this._wtSeekLag ?? (isYT ? 0.5 : 0.25);
+            this._wtSeekLag = Math.max(0, Math.min(3, base - drift));
+        }
+
+        // Far off (a long stall): jump, but never twice within 10 s
+        if (abs > this._wtHardGap(media)) {
+            if (now - (this._wtJumpAt || 0) >= 10000) this._wtJump(media, target);
+            return;
+        }
+        // Close enough: normal speed
+        if (abs < 0.1 || (abs < 0.3 && media.playbackRate === 1)) {
+            this._wtSetRate(media, 1);
+            return;
+        }
+        // Small gap: play slightly faster or slower until it closes.
+        // (Checked a tick later: a YouTube player that only offers 0.25 steps
+        // ignores small changes, and then rare jumps are the fallback.)
+        if (isYT && media.playbackRate !== 1 && !media.supportsFineRate) this._wtNoFineRate = true;
+        if (isYT && this._wtNoFineRate) {
+            this._wtSetRate(media, 1);
+            if (abs > 1 && now - (this._wtJumpAt || 0) >= 10000) this._wtJump(media, target);
+            return;
+        }
+        const rate = drift < 0 ? (abs > 1 ? 1.1 : 1.05) : (abs > 1 ? 0.9 : 0.95);
+        this._wtSetRate(media, rate);
+    }
+
     _wtLoadYouTube({ videoId, filename, youtubeId }) {
         const ap = this.audioPlayer;
         ap.reset(); // stops music or an earlier video

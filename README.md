@@ -45,7 +45,7 @@ A self-hosted, real-time listening room app — think Spotify Jam, but you bring
 ### Watch Together
 - Watch a video in sync with the room: either **upload a file** (streamed from the server's disk, deleted when the session ends or after 6 hours) or **paste a YouTube link**
 - YouTube sessions use YouTube's official embedded player on every device, so nothing is uploaded. Play, pause and seek from YouTube's own controls are shared with the room too
-- Viewers are pulled back into line when they drift more than 0.35 s apart while playing, and to within a frame when paused; late joiners land at the current position
+- Viewers who drift apart while playing are brought back by playing up to 10% faster or slower for a few seconds, so there is no jump and no buffering. Only a gap over 2 s (2.5 s on YouTube) causes a jump, at most once every 10 s, aimed ahead by how long that device takes to buffer. Paused viewers stop on the same frame; late joiners land at the current position
 - YouTube limits: each viewer sees their own ads (the app waits them out and re-syncs), and videos whose owners block embedding can't be played
 
 ### Queue management
