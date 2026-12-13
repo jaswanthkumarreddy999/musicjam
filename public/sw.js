@@ -1,6 +1,6 @@
 const CACHE_NAME = 'musicjam-v2.2.0';
-const STATIC_CACHE = 'musicjam-static-v19';
-const DYNAMIC_CACHE = 'musicjam-dynamic-v19';
+const STATIC_CACHE = 'musicjam-static-v20';
+const DYNAMIC_CACHE = 'musicjam-dynamic-v20';
 
 // Files to cache for offline functionality
 const STATIC_ASSETS = [

@@ -82,7 +82,11 @@ class YouTubeMedia {
 
     destroy() {
         clearInterval(this._watchTimer);
+        clearTimeout(this._pauseTimer);
         this._watchTimer = null;
+        this._lastTime = 0;
+        this._lastTick = 0;
+        this._userSeekUntil = 0;
         if (this.player && typeof this.player.destroy === 'function') {
             try { this.player.destroy(); } catch {}
         }
@@ -222,6 +226,14 @@ class YouTubeMedia {
             this._state = state;
             return;
         }
+        // Where the video should be now if nothing jumped (checked before the
+        // state changes: skipping ±10 s reports paused → buffering → playing
+        // with the new time already in place)
+        const now = Date.now();
+        const t = this.currentTime;
+        const expected = this._lastTime + (this._state === 1 ? (now - this._lastTick) / 1000 : 0);
+        const jumped = this._lastTick > 0 && Math.abs(t - expected) > 2;
+
         this._state = state;
         if (state !== 3) this._settled = state;
         if (state === 1) this._intent = 'play';
@@ -240,13 +252,30 @@ class YouTubeMedia {
         // out of playing counts: ads and buffering also change the state.
         // When an ad ends the video resumes by itself: that's not a person
         // pressing play either (_adSeen is still set until the watcher's next look).
-        const aroundAd = this.inAd || this._adSeen || Date.now() < (this._afterAdUntil || 0);
+        const aroundAd = this.inAd || this._adSeen || now < (this._afterAdUntil || 0);
+        if (state !== 2) clearTimeout(this._pauseTimer); // the "pause" was part of a skip
         if (!own && !aroundAd) {
-            if (state === 1 && prev !== 1) this.onUserAction('play', this.currentTime);
-            if (state === 2 && prev === 1) this.onUserAction('pause', this.currentTime);
+            if (jumped && (state === 1 || state === 2 || state === 3)) {
+                // A skip from YouTube's own controls (keys, double-tap, progress
+                // bar). The play/pause states around it are part of the skip.
+                clearTimeout(this._pauseTimer);
+                this._userSeekUntil = now + 1500;
+                this.onUserAction('seek', t);
+            } else if (now >= (this._userSeekUntil || 0)) {
+                if (state === 1 && prev !== 1) this.onUserAction('play', t);
+                if (state === 2 && prev === 1) {
+                    // Wait a moment: a skip pauses briefly before buffering
+                    clearTimeout(this._pauseTimer);
+                    this._pauseTimer = setTimeout(() => {
+                        if (this._state === 2 && Date.now() >= (this._userSeekUntil || 0)) {
+                            this.onUserAction('pause', this.currentTime);
+                        }
+                    }, 400);
+                }
+            }
         }
-        this._lastTime = this.currentTime;
-        this._lastTick = Date.now();
+        this._lastTime = t;
+        this._lastTick = now;
     }
 
     // YouTube has no "seeked" event: notice when someone drags YouTube's own
