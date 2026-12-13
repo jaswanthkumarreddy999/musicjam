@@ -163,3 +163,5 @@ ehthumbs.db
 *.njsproj
 *.sln
 *.sw?
+# Personal videos - local only, never committed
+/videos/

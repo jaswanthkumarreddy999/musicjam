@@ -295,8 +295,9 @@ class AudioPlayer {
         });
         el.addEventListener('ended', () => {
             if (el !== this.media) return;
-            // Session videos must NOT trigger next-song — the host manages the session lifecycle
-            if (this.isSessionVideo) return;
+            // Session videos must NOT trigger next-song — the host manages the session lifecycle.
+            // Just flip the controls back to "play" (local UI only, nothing is sent).
+            if (this.isSessionVideo) { this.pause(); return; }
             this.socketManager.nextSong();
         });
         el.addEventListener('error', () => {

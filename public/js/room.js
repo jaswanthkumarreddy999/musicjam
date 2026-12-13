@@ -395,6 +395,17 @@ class RoomSocketManager {
         // A session video was loaded by the host — everyone loads it
         this.socket.on('session-video-loaded', data => {
             const { videoId, filename, duration } = data;
+
+            // Already showing this video (a resync after switching tabs, a
+            // reconnect, or the join tap): reloading would blank the screen,
+            // re-buffer from scratch and cancel playback. The
+            // session-playback-state that follows lines up the position.
+            if (this.wtSessionVideoId === videoId &&
+                this.audioPlayer.loadedSongId === `session-${videoId}`) {
+                if (this.wtMode === 'host') this._wtUpdateLoadedPanel(filename, duration);
+                return;
+            }
+
             this.wtSessionVideoId = videoId;
 
             // Determine role BEFORE loading so the UI branch is correct
@@ -506,7 +517,10 @@ class RoomSocketManager {
                 if (ap.vcPauseIcon2) ap.vcPauseIcon2.classList.remove('hidden');
                 if (ap.videoContainer) ap.videoContainer.classList.add('is-playing');
                 // Attempt to play — may be blocked by autoplay policy until user taps
-                media.play().catch(() => {
+                media.play().then(() => {
+                    // Playing already (the browser allowed it) — the join button is no longer needed
+                    if (this.wtMode === 'guest' && this.wtJoinBtn) this.wtJoinBtn.style.display = 'none';
+                }).catch(() => {
                     // Browser blocked autoplay — put the icons back, the guest
                     // re-syncs to the live position when they tap the join button.
                     if (ap.playIcon)  ap.playIcon.classList.remove('hidden');
@@ -577,6 +591,7 @@ class RoomSocketManager {
 
     updateUserCount(count) {
         if (this.userCount) this.userCount.textContent = count;
+        if (this.roomData && typeof count === 'number') this.roomData.userCount = count;
         // Keep WT viewer count fresh
         if (this.wtSessionVideoId) this._wtUpdateViewerCount();
     }

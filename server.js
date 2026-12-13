@@ -215,9 +215,19 @@ app.get('/api/session-video/:videoId', (req, res) => {
   const mimeType = v.mimeType || 'video/mp4';
 
   if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end   = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    // "bytes=start-end", "bytes=start-" or "bytes=-suffixLength"
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    let start = m && m[1] !== '' ? parseInt(m[1], 10) : NaN;
+    let end   = m && m[2] !== '' ? parseInt(m[2], 10) : fileSize - 1;
+    if (m && m[1] === '' && m[2] !== '') { // suffix range: last N bytes
+      start = Math.max(0, fileSize - parseInt(m[2], 10));
+      end = fileSize - 1;
+    }
+    end = Math.min(end, fileSize - 1);
+    if (!Number.isFinite(start) || start > end || start >= fileSize) {
+      res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+      return res.end();
+    }
     const chunkSize = end - start + 1;
 
     res.writeHead(206, {
@@ -1102,11 +1112,18 @@ app.delete('/api/rooms/:code', (req, res) => {
 // Files are served directly from Cloudinary — no local file route needed
 
 // Send the room's active Watch Together session (if any) to one socket
-function emitSessionState(socket, room) {
-  if (!room.sessionVideo) return;
-  const liveTime = room.sessionIsPlaying
+// Where the Watch Together video is right now, never past its end
+function sessionLiveTime(room) {
+  const t = room.sessionIsPlaying
     ? room.sessionCurrentTime + (Date.now() - room.sessionLastUpdate) / 1000
     : room.sessionCurrentTime;
+  const dur = (room.sessionVideo && room.sessionVideo.duration) || 0;
+  return dur > 0 ? Math.min(t, dur) : t;
+}
+
+function emitSessionState(socket, room) {
+  if (!room.sessionVideo) return;
+  const liveTime = sessionLiveTime(room);
   socket.emit('session-video-loaded', {
     videoId: room.sessionVideo.videoId,
     filename: room.sessionVideo.filename,
@@ -1487,9 +1504,11 @@ io.on('connection', (socket) => {
     if (!room || !room.sessionVideo) return;
     // Compute live-corrected time before marking as playing
     // (accounts for any drift since the last pause/seek)
-    const liveTime = room.sessionIsPlaying
-      ? room.sessionCurrentTime + (Date.now() - room.sessionLastUpdate) / 1000
-      : room.sessionCurrentTime;
+    let liveTime = sessionLiveTime(room);
+    // Pressing play after the episode finished replays it from the start —
+    // the same thing every browser does locally, so everyone stays together
+    const dur = room.sessionVideo.duration || 0;
+    if (dur > 0 && liveTime >= dur - 0.5) liveTime = 0;
     room.sessionCurrentTime = liveTime;
     room.sessionIsPlaying = true;
     room.sessionLastUpdate = Date.now();
@@ -1503,9 +1522,7 @@ io.on('connection', (socket) => {
   socket.on('session-video-pause', () => {
     const room = rooms.get(socket.currentRoom);
     if (!room || !room.sessionVideo) return;
-    if (room.sessionIsPlaying) {
-      room.sessionCurrentTime += (Date.now() - room.sessionLastUpdate) / 1000;
-    }
+    room.sessionCurrentTime = sessionLiveTime(room);
     room.sessionIsPlaying = false;
     room.sessionLastUpdate = Date.now();
     io.to(socket.currentRoom).emit('session-playback-state', {
@@ -1520,11 +1537,13 @@ io.on('connection', (socket) => {
     const room = rooms.get(socket.currentRoom);
     if (!room || !room.sessionVideo) return;
     if (!isFiniteNonNeg(time)) return;
-    room.sessionCurrentTime = time;
+    const dur = room.sessionVideo.duration || 0;
+    const target = dur > 0 ? Math.min(time, dur) : time;
+    room.sessionCurrentTime = target;
     room.sessionLastUpdate = Date.now();
     io.to(socket.currentRoom).emit('session-playback-state', {
       isPlaying: room.sessionIsPlaying,
-      currentTime: time,
+      currentTime: target,
       timestamp: Date.now()
     });
   });
@@ -1576,18 +1595,27 @@ const HEARTBEAT_MS = 5000;
 setInterval(() => {
   const now = Date.now();
   rooms.forEach((room, code) => {
+    if (room.sessionVideo && room.sessionIsPlaying) {
+      const t = room.sessionCurrentTime + (now - room.sessionLastUpdate) / 1000;
+      const dur = room.sessionVideo.duration || 0;
+      if (dur > 0 && t >= dur) {
+        // Video finished — stop the clock and tell everyone, so their
+        // controls show "play" and late joiners don't land past the end
+        room.sessionIsPlaying = false;
+        room.sessionCurrentTime = dur;
+        room.sessionLastUpdate = now;
+        io.to(code).emit('session-playback-state', {
+          isPlaying: false,
+          currentTime: dur,
+          timestamp: now
+        });
+        return;
+      }
+    }
     if (room.users.size < 2) return; // nothing to keep in sync
     if (room.sessionVideo) {
       if (!room.sessionIsPlaying) return;
       const t = room.sessionCurrentTime + (now - room.sessionLastUpdate) / 1000;
-      const dur = room.sessionVideo.duration || 0;
-      if (dur > 0 && t >= dur) {
-        // Video finished — stop the clock so late joiners don't land past the end
-        room.sessionIsPlaying = false;
-        room.sessionCurrentTime = dur;
-        room.sessionLastUpdate = now;
-        return;
-      }
       io.to(code).emit('session-playback-state', {
         isPlaying: true,
         currentTime: t,
