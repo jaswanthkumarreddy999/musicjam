@@ -150,6 +150,7 @@ class AudioPlayer {
 
     _showOverlay() {
         if (!this.videoOverlay) return;
+        if (!this.videoOverlay.classList.contains('visible')) this._overlayShownAt = Date.now();
         this.videoOverlay.classList.add('visible');
         clearTimeout(this._overlayTimer);
     }
@@ -169,7 +170,11 @@ class AudioPlayer {
     _toggleOverlay() {
         if (!this.videoOverlay) return;
         const visible = this.videoOverlay.classList.contains('visible');
-        if (visible && !this.media.paused) this._hideOverlay();
+        // A tap or click arrives right after the mouseenter/mousemove it caused,
+        // which has just shown the controls. Hiding them again would mean a tap
+        // never brings the controls up, so only hide controls that were already showing.
+        const justShown = Date.now() - (this._overlayShownAt || 0) < 500;
+        if (visible && !this.media.paused && !justShown) this._hideOverlay();
         else this._showOverlayTemp();
     }
 

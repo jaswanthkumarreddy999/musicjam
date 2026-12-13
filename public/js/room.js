@@ -488,19 +488,25 @@ class RoomSocketManager {
             // Lag-correct using the server clock (not this device's clock)
             const adjusted = isPlaying ? currentTime + ap.lagSince(timestamp) : currentTime;
 
+            // How far apart viewers may drift before being pulled back. Tighter than
+            // music: people watching together react to the same moment, and a
+            // half-second gap is noticeable. Paused: within about one frame.
+            const PLAY_DRIFT  = 0.35;
+            const PAUSE_DRIFT = 0.05;
+
             // Periodic heartbeat: only nudge position for viewers who are
             // already playing and buffered. Never auto-start or re-show the
             // join button (that would flicker every few seconds).
             if (heartbeat) {
                 if (!media.paused && media.readyState >= 3 &&
-                    Math.abs(media.currentTime - adjusted) > ap.syncThreshold) {
+                    Math.abs(media.currentTime - adjusted) > PLAY_DRIFT) {
                     ap.setTimeSafely(media, adjusted);
                 }
                 return;
             }
 
             // Seek on drift — tighter when paused so everyone stops on the same frame
-            const threshold = isPlaying ? ap.syncThreshold : 0.3;
+            const threshold = isPlaying ? PLAY_DRIFT : PAUSE_DRIFT;
             if (Math.abs(media.currentTime - adjusted) > threshold || media.readyState < 1) {
                 ap.setTimeSafely(media, adjusted);
             }
