@@ -581,8 +581,8 @@ class RoomSocketManager {
             }
         });
 
-        // Session ended by host
-        this.socket.on('session-video-ended', () => {
+        // Session ended by its starter or the room host
+        this.socket.on('session-video-ended', (data = {}) => {
             this.wtSessionVideoId = null;
             this._wtTeardownYouTube();
             this.audioPlayer.reset();
@@ -594,7 +594,7 @@ class RoomSocketManager {
             }
             if (this.wtMode === 'guest') {
                 this._wtShowState('idle');
-                this.showToast('Watch Together session ended by host', 'info');
+                this.showToast(data.by ? `Watch Together session ended by ${data.by}` : 'Watch Together session ended', 'info');
             }
             if (this.wtMode === 'host') {
                 this._wtShowState('idle');

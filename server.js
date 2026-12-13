@@ -1667,7 +1667,7 @@ io.on('connection', (socket) => {
     room.sessionVideo = null;
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
-    io.to(socket.currentRoom).emit('session-video-ended', {});
+    io.to(socket.currentRoom).emit('session-video-ended', { by: socket.nickname || null });
   });
 
   socket.on('disconnect', () => {

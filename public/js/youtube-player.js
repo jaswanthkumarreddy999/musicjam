@@ -238,7 +238,10 @@ class YouTubeMedia {
 
         // Someone used YouTube's own play/pause button. Only a pause straight
         // out of playing counts: ads and buffering also change the state.
-        if (!own && !this.inAd) {
+        // When an ad ends the video resumes by itself: that's not a person
+        // pressing play either (_adSeen is still set until the watcher's next look).
+        const aroundAd = this.inAd || this._adSeen || Date.now() < (this._afterAdUntil || 0);
+        if (!own && !aroundAd) {
             if (state === 1 && prev !== 1) this.onUserAction('play', this.currentTime);
             if (state === 2 && prev === 1) this.onUserAction('pause', this.currentTime);
         }
@@ -264,6 +267,7 @@ class YouTubeMedia {
             if (this.inAd) { this._lastTick = now; this._adSeen = true; return; }
             if (this._adSeen) { // first look after an ad: take the time as it is
                 this._adSeen = false;
+                this._afterAdUntil = now + 3000; // the video may still be resuming
                 this._lastTime = this.currentTime;
                 this._lastTick = now;
                 return;
