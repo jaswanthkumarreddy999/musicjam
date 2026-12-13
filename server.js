@@ -1530,10 +1530,10 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // Don't let someone else replace a running session (owner or host may)
-    if (room.sessionVideo && room.sessionVideo.ownerId !== socket.userId && room.hostId !== socket.userId) {
-      socket.emit('error', { message: 'A Watch Together session is already running' });
-      return;
+    // Anyone in the room may replace a running session. A replaced upload's
+    // file is no longer needed.
+    if (room.sessionVideo && room.sessionVideo.kind !== 'youtube' && room.sessionVideo.videoId !== videoId) {
+      deleteSessionVideo(room.sessionVideo.videoId);
     }
 
     // Store on room so late-joiners can receive it via sync-request
@@ -1561,11 +1561,9 @@ io.on('connection', (socket) => {
     const youtubeId = parseYouTubeId(data && data.url);
     if (!youtubeId) return reply({ ok: false, message: "That doesn't look like a YouTube video link" });
 
-    const canStart = (room) => !room.sessionVideo ||
-      room.sessionVideo.ownerId === socket.userId || room.hostId === socket.userId;
+    // Anyone in the room may start one, replacing a running session
     let room = rooms.get(socket.currentRoom);
     if (!room) return reply({ ok: false, message: 'Not in a room' });
-    if (!canStart(room)) return reply({ ok: false, message: 'A Watch Together session is already running' });
 
     const info = await lookupYouTubeVideo(youtubeId);
     if (!info.ok) return reply(info);
@@ -1573,7 +1571,6 @@ io.on('connection', (socket) => {
     // The lookup took a moment: check the room again
     room = rooms.get(socket.currentRoom);
     if (!room) return reply({ ok: false, message: 'Not in a room' });
-    if (!canStart(room)) return reply({ ok: false, message: 'A Watch Together session is already running' });
 
     // Replacing an uploaded video: its file is no longer needed
     if (room.sessionVideo && room.sessionVideo.kind !== 'youtube') {
@@ -1603,7 +1600,6 @@ io.on('connection', (socket) => {
     const room = rooms.get(socket.currentRoom);
     const sv = room && room.sessionVideo;
     if (!sv || sv.kind !== 'youtube' || sv.duration > 0) return;
-    if (sv.ownerId !== socket.userId && room.hostId !== socket.userId) return;
     const d = data && data.duration;
     if (isFiniteNonNeg(d) && d > 0 && d < 24 * 3600) sv.duration = d;
   });
@@ -1660,10 +1656,9 @@ io.on('connection', (socket) => {
   socket.on('session-video-end', () => {
     const room = rooms.get(socket.currentRoom);
     if (!room || !room.sessionVideo) return;
-    if (room.sessionVideo.ownerId !== socket.userId && room.hostId !== socket.userId) {
-      socket.emit('error', { message: 'Only the person who started the session or the host can end it' });
-      return;
-    }
+    // Anyone in the room may end it. An uploaded file is deleted here, since
+    // only its uploader may use the delete endpoint.
+    if (room.sessionVideo.kind !== 'youtube') deleteSessionVideo(room.sessionVideo.videoId);
     room.sessionVideo = null;
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;

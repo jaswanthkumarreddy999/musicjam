@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Room - MusicJam</title>
     <link rel="stylesheet" href="/css/style.css?v=3.2">
-    <link rel="stylesheet" href="/css/room.css?v=3.5">
+    <link rel="stylesheet" href="/css/room.css?v=3.6">
     <link rel="stylesheet" href="/css/games.css?v=1.5">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#1db954">
@@ -325,10 +325,14 @@
                             <!-- State: guest waiting — video loaded by host, guest sees it automatically -->
                             <div id="wt-guest-waiting" class="wt-guest-waiting hidden">
                                 <div class="wt-guest-icon">🍿</div>
-                                <p class="wt-guest-title">Host started a Watch Together session</p>
+                                <p class="wt-guest-title">A Watch Together session is on</p>
                                 <p class="wt-guest-sub" id="wt-guest-filename">Loading video…</p>
                                 <button id="wt-join-btn" class="btn wt-join-btn btn-small">
                                     ▶ Tap to Join &amp; Sync
+                                </button>
+                                <button id="wt-guest-end-btn" class="btn wt-end-btn wt-guest-end-btn btn-small" title="End this session for everyone, so a new one can start">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                                    End Session
                                 </button>
                             </div>
 
@@ -432,7 +436,7 @@
     <script src="https://cdn.jsdelivr.net/npm/hls.js@latest/dist/hls.min.js"></script>
     <script src="/js/audio-player.js?v=3.6"></script>
     <script src="/js/youtube-player.js?v=1.7"></script>
-    <script src="/js/room.js?v=4.4"></script>
+    <script src="/js/room.js?v=4.7"></script>
     <script src="/js/games/games-hub.js?v=1.2"></script>
     <script src="/js/games/typing-duel.js?v=1.1"></script>
     <script src="/js/games/type-climb.js?v=1.2"></script>

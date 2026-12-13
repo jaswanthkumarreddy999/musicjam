@@ -277,6 +277,8 @@ class RoomSocketManager {
                 if (e.target.files[0]) this.uploadSessionVideo(e.target.files[0]);
             });
         }
+        const guestEndBtn = document.getElementById('wt-guest-end-btn');
+        if (guestEndBtn) guestEndBtn.addEventListener('click', () => this.endWatchSession());
         if (this.wtEndBtn) {
             this.wtEndBtn.addEventListener('click', () => this.endWatchSession());
         }
@@ -591,12 +593,12 @@ class RoomSocketManager {
                 this.wtJoinBtn.textContent = '▶ Tap to Join & Sync';
                 this.wtJoinBtn.disabled = false;
             }
-            if (this.wtMode === 'guest') {
+            // Whoever pressed End Session already got their own message
+            // (endWatchSession sets wtMode to 'none' first); everyone else,
+            // the person who started it included, is told who ended it
+            if (this.wtMode !== 'none') {
                 this._wtShowState('idle');
                 this.showToast(data.by ? `Watch Together session ended by ${data.by}` : 'Watch Together session ended', 'info');
-            }
-            if (this.wtMode === 'host') {
-                this._wtShowState('idle');
             }
             this.wtMode = 'none';
             // Close the WT zone and reset button
@@ -1131,27 +1133,14 @@ class RoomSocketManager {
 
     async endWatchSession() {
         if (!this.wtSessionVideoId) return;
-        // Only the session starter or the room host can end it (server enforces this too)
-        if (this.wtMode !== 'host' && !this.isHost) {
-            this.showToast('Only the person who started the session or the host can end it', 'error');
-            return;
-        }
-        const vid = this.wtSessionVideoId;
+        // Anyone in the room may end it, so a new one can start
         const wasYouTube = !!this.yt && this.audioPlayer.media === this.yt;
         this.wtSessionVideoId = null;
         this.wtMode = 'none';
 
-        // Tell everyone session is done
+        // Tell everyone session is done. The server deletes an uploaded file
+        // itself, whoever in the room ends the session.
         this.socket.emit('session-video-end');
-
-        // Delete the uploaded file from the server (a YouTube session has none)
-        if (!wasYouTube) {
-            await fetch(`/api/session-video/${vid}`, {
-                method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: this.userId })
-            }).catch(() => {});
-        }
 
         // Reset player
         this._wtTeardownYouTube();

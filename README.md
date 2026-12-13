@@ -119,7 +119,7 @@ This is why video uploads are asynchronous: the upload endpoint returns `{ isAsy
 
 - **Rooms are in-memory only.** A server restart wipes every room, queue and user. There is no persistence layer for room state — only song metadata is persisted (to Cloudinary).
 - **Single-server only.** Socket.IO rooms use in-memory state; horizontal scaling would require a Redis adapter, which is not configured.
-- **No user accounts.** Anyone with a room code can join and control playback and the queue. Deleting songs from the library needs the `ADMIN_TOKEN`. Deleting a room or ending a Watch Together session is limited to the host (or whoever started the session). The host's identity is the `userId` in the room URL, so don't share that URL.
+- **No user accounts.** Anyone with a room code can join and control playback and the queue. Deleting songs from the library needs the `ADMIN_TOKEN`. Deleting a room is limited to the host. Anyone in the room can end a Watch Together session or start a new one. The host's identity is the `userId` in the room URL, so don't share that URL.
 - **No per-user library.** All uploads go into one shared library visible to everyone.
 - **No rate limiting** on the API or socket events.
 - **Render free tier sleeps** the web service after 15 minutes of inactivity, so the first request after idle has a cold-start delay.

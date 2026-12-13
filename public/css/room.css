@@ -1577,3 +1577,6 @@
 .wt-yt-row { display: flex; gap: 8px; }
 .wt-yt-row .search-input { flex: 1; min-width: 0; padding: 8px 12px; font-size: .85rem; }
 .wt-yt-row .btn { flex-shrink: 0; }
+
+/* End Session for viewers who did not start the session */
+.wt-guest-end-btn { margin-top: 8px; }
