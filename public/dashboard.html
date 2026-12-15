@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <title>Dashboard — MusicJam</title>
-    <link rel="stylesheet" href="/css/style.css?v=3.0">
+    <link rel="stylesheet" href="/css/style.css?v=3.1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -324,11 +324,22 @@
             .filter-search-wrap { min-width: unset; }
             .filter-sort-wrap { justify-content: flex-start; }
             .filter-results-label { margin-left: 0; }
-            th { padding: 8px 12px; }
-            td { padding: 9px 12px; }
-            /* Hide less important columns on mobile */
-            .td-date, .td-size, .th-date, .th-size { display: none; }
-            .song-name { max-width: 160px; }
+            /* Each song becomes a card, so nothing hides off to the side.
+               The sort menu above replaces the column headings. */
+            .table-wrap { overflow: visible; }
+            table, tbody { display: block; }
+            thead { display: none; }
+            tbody tr {
+                display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+                position: relative; padding: 12px 104px 12px 14px;
+                border-bottom: 1px solid var(--border);
+            }
+            td { padding: 0; border: none; }
+            td[colspan] { width: 100%; }
+            .td-title { width: 100%; }
+            .song-name, .song-artist-text { max-width: 100%; }
+            .td-action { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); }
+            tbody tr:has(td[colspan]) { padding: 0; }
         }
         @media (max-width: 400px) {
             .stats-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -336,6 +347,7 @@
             .stat-label { font-size: .67rem; }
         }
     </style>
+    <link rel="stylesheet" href="/css/responsive.css?v=1.1">
 </head>
 <body>
     <!-- Shared header -->

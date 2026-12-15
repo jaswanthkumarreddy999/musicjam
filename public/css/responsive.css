@@ -1,0 +1,152 @@
+/* ============================================================
+   MusicJam — works on every device
+   Loaded after the other stylesheets on every page. Width
+   breakpoints live with each component; this file covers what
+   depends on the device: fingers instead of a mouse, notches,
+   and short screens (a phone on its side, or a phone with the
+   on-screen keyboard open).
+   ============================================================ */
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, a, select, label { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+
+/* Notches and rounded corners (0 on everything else) */
+.header {
+    height: calc(var(--header-h) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+}
+.room-header { padding-top: env(safe-area-inset-top); }
+.container, .dash-wrap {
+    padding-left: max(var(--page-pad, 24px), env(safe-area-inset-left));
+    padding-right: max(var(--page-pad, 24px), env(safe-area-inset-right));
+}
+.room-main, .footer { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+@media (max-width: 639px) { :root { --page-pad: 14px; } }
+
+/* ── Fingers: bigger targets, nothing that needs hovering ── */
+@media (pointer: coarse) {
+    .btn, .btn-small, .back-btn, .header-actions .btn, .col-header-actions .btn-small, .room-actions .btn,
+    .bulk-btns .btn, .btn-watch, .type-tab, .sort-select, .sort-dir-btn, .filter-search, .del-btn,
+    .games-back, .games-icon-btn, .lobby-setting select { min-height: 40px; }
+    .icon-btn, .sort-dir-btn, .games-back, .games-icon-btn { min-width: 40px; justify-content: center; }
+    .games-np-btn { width: 34px; height: 34px; }
+    .toggle-btn { min-height: 36px; padding: 6px 12px; font-size: .76rem; }
+    .control-btn { min-width: 44px; min-height: 44px; }
+    .btn-delete, .btn-icon-action, .lp-add-btn { width: 40px; height: 40px; min-width: 40px; }
+    .queue-action-btn { width: 40px; height: 40px; color: var(--txt2); }
+    .modal-close { min-width: 40px; min-height: 40px; }
+    .color-swatch { width: 34px; height: 34px; }
+    .song-checkbox-wrap, .bulk-select-all-wrap { min-height: 40px; display: inline-flex; align-items: center; }
+    .player-controls { gap: clamp(4px, 2.5vw, 14px); }
+
+    /* Phones zoom the whole page in when a smaller field gets focus */
+    input:not([type=checkbox]):not([type=range]):not([type=file]), select, textarea { font-size: 16px !important; }
+
+    /* Seek and volume bars: easy to grab, and the handle is always visible */
+    .progress-bar { height: 40px; touch-action: none; }
+    .progress-track { height: 6px; }
+    .progress-handle { opacity: 1; transform: translateY(-50%) scale(1.15); }
+    .video-progress-bar { touch-action: none; }
+    .volume-input { height: 36px; background: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.14)) center / 100% 4px no-repeat; }
+    .volume-input:hover { background: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.14)) center / 100% 4px no-repeat; }
+    .volume-input::-webkit-slider-thumb { width: 22px; height: 22px; }
+    .volume-input::-moz-range-thumb { width: 22px; height: 22px; }
+
+    /* Queue: the handle is what you drag, the rest of the row scrolls */
+    .drag-handle {
+        opacity: 1; touch-action: none; color: var(--txt2);
+        width: 36px; height: 40px; margin: 0 -6px;
+        display: flex; align-items: center; justify-content: center;
+        -webkit-user-select: none; -webkit-touch-callout: none;
+    }
+    .queue-actions { opacity: 1; }
+    .btn-delete, .btn-icon-action { opacity: 1; }
+}
+/* A tap leaves :hover stuck on, so lifted buttons would stay lifted */
+@media (hover: none) {
+    .btn:hover, .back-btn:hover, .room-card:hover, .game-card:hover, .library-song-card:hover, .stat-card:hover { transform: none; }
+}
+
+/* ── Short screens ── */
+@media (max-height: 500px) {
+    /* Room: one slim header line that scrolls away */
+    .room-header { position: static; }
+    .room-header-content { flex-wrap: nowrap; padding: 6px 0; }
+    .room-info { width: auto; }
+    .room-actions { width: auto; }
+    .room-details { display: flex; align-items: baseline; gap: 12px; }
+    .room-title { white-space: nowrap; }
+    .listeners-bar { display: none; }             /* the queue panel lists them too */
+    .now-playing { position: static; }
+    .now-playing-content { min-height: 0; padding: 12px; }
+    .artwork-placeholder { width: 84px; height: 84px; font-size: 1.6rem; }
+    .audio-player { padding: 6px 12px 10px; }
+    .player-controls, .progress-section { margin-bottom: 4px; }
+    .queue-section, .library-panel { max-height: max(240px, 82dvh); position: static; }
+    .modal { max-height: 100dvh; overflow-y: auto; }
+    .hero { padding: 22px 0; }
+
+    /* Games fill the screen so the board and controls fit together */
+    .games-overlay { padding: 0; align-items: stretch; }
+    .games-panel { width: 100%; max-height: 100dvh; border: none; border-radius: 0; }
+    .games-header { padding: 4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
+    .games-body { padding: 6px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+    .game-footer { margin-top: 10px; }
+    .td, .tc, .gw, .bs { gap: 6px; }
+
+    .td-arena { min-height: 0; height: calc(100dvh - 176px); padding: 6px 10px; }
+    .td-gunner { max-height: calc(100dvh - 210px); }
+    .td-input, .tc-input { padding: 8px 12px; }
+
+    .tc-wall { height: max(84px, calc(100dvh - 330px)); }
+    .tc-text { max-height: 92px; padding: 8px 12px; }
+
+    .ln-nodes { min-height: 0; }
+    .ln-map { padding: 10px; }
+}
+
+/* ── A phone on its side: put the controls next to the board ── */
+@media (max-height: 500px) and (min-width: 560px) {
+    /* Type Climb: walls left, text and input right */
+    .tc { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr auto; column-gap: 14px; }
+    .tc-clock { grid-column: 1 / -1; }
+    .tc-split { grid-row: 2 / 4; gap: 6px; grid-template-columns: 1fr 1fr; }
+    .tc-vs { display: none; }
+    .tc-wall { height: calc(100dvh - 160px); }
+    .tc-text { max-height: calc(100dvh - 160px); }
+    .tc-input-row { align-self: end; }
+
+    /* Garden Wars: cards in a grid beside the lawn */
+    .gw { display: grid; grid-template-columns: minmax(0, 1fr) 292px; column-gap: 12px; align-items: start; }
+    .gw-hud { grid-column: 1 / -1; }
+    .gw-board { aspect-ratio: auto; height: calc(100dvh - 116px); }
+    .gw-bar { flex-wrap: wrap; overflow: visible; justify-content: flex-start; gap: 6px; padding: 0; }
+    .gw-deck { display: contents; }
+    .gw-card, .gw-dew, .gw-dig { width: 53px; min-width: 53px; padding: 3px 2px; }
+    .gw-dew b { font-size: 1rem; }
+    .gw-card-art, .gw-dig svg { width: 28px; height: 28px; }
+    .gw-card-name { font-size: .56rem; }
+    .gw-card-key { display: none; }
+    .gw-tip { grid-column: 1 / -1; }
+
+    /* Blade Spire: a big throw button under the right thumb */
+    .bs { display: grid; grid-template-columns: minmax(0, 1fr) 150px; column-gap: 12px; }
+    .bs-hud { grid-column: 1 / -1; }
+    .bs-chips { min-height: 0; }
+    .bs-stage { height: calc(100dvh - 126px); min-height: 0; }
+    .bs-throw { align-self: stretch; width: 100%; justify-content: center; border-radius: 24px; margin-bottom: 6px; }
+    .bs.spectating .bs-stage { grid-column: 1 / -1; }
+}
+
+/* ── Phone held upright with the keyboard open (typing games) ── */
+@media (max-height: 500px) and (max-width: 559px) {
+    .tc-pane { padding: 6px; }
+    .tc-clock { display: none; }
+}
+
+/* ── Laptops: shrink the board rather than push the controls off-screen ── */
+@media (min-height: 501px) and (min-width: 641px) {
+    .gw-board { width: min(100%, calc((100dvh - 312px) * 2.2)); margin-inline: auto; }
+    .bs-stage { height: clamp(220px, calc(100dvh - 292px), 560px); min-height: 0; }
+    .tc-wall { height: clamp(130px, calc(100dvh - 440px), 300px); }
+}

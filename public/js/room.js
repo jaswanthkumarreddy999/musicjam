@@ -84,12 +84,22 @@ class RoomSocketManager {
             this.loadMusicLibrary();
             this.audioPlayer = new AudioPlayer(this);
             // Let add-ons (the Games hub) attach to this room's socket
+            this.trackHeaderHeight();
             window.dispatchEvent(new CustomEvent('musicjam:socket', { detail: { socket: this.socket } }));
         };
 
         confirmBtn.addEventListener('click', confirm);
         input.addEventListener('keydown', e => { if (e.key === 'Enter') confirm(); });
         setTimeout(() => input.focus(), 100);
+    }
+
+    // Sticky panels sit just below the header, whose height depends on the device
+    trackHeaderHeight() {
+        const header = document.querySelector('.room-header');
+        if (!header || !window.ResizeObserver) return;
+        new ResizeObserver(() => {
+            document.documentElement.style.setProperty('--room-header-h', `${header.offsetHeight}px`);
+        }).observe(header);
     }
 
     initializeElements() {
@@ -747,7 +757,67 @@ class RoomSocketManager {
                 }
                 this.dragSrcIndex = null;
             });
+            // Phones and tablets have no drag-and-drop events: drag the handle instead
+            item.querySelector('.drag-handle').addEventListener('pointerdown', e => {
+                if (e.pointerType !== 'mouse') this.startTouchReorder(e, item);
+            });
         });
+    }
+
+    startTouchReorder(e, item) {
+        e.preventDefault();
+        const list = this.queueList;
+        const id = e.pointerId;
+        const from = parseInt(item.dataset.index);
+        const startY = e.clientY;
+        let target = null, y = startY, moved = false, raf;
+        item.draggable = false;           // keep a long press from starting a native drag
+        item.classList.add('dragging');
+
+        const mark = () => {
+            const box = list.getBoundingClientRect();
+            const row = document.elementFromPoint(box.left + box.width / 2, y)?.closest('.queue-item');
+            const next = row && list.contains(row) ? row : null;
+            if (next === target) return;
+            target?.classList.remove('drag-over');
+            target = next;
+            if (target && target !== item) target.classList.add('drag-over');
+        };
+        // Near the top or bottom edge, scroll to reach songs further away
+        let scroller = list;
+        while (scroller && scroller !== document.body && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        const follow = () => {
+            const box = scroller.getBoundingClientRect();
+            if (moved && y < box.top + 24) scroller.scrollTop -= 4;
+            else if (moved && y > box.bottom - 24) scroller.scrollTop += 4;
+            mark();
+            raf = requestAnimationFrame(follow);
+        };
+        const move = ev => {
+            if (ev.pointerId !== id) return;
+            y = ev.clientY;
+            if (Math.abs(y - startY) > 8) moved = true;
+        };
+        const stop = ev => {
+            if (ev.pointerId !== id) return;
+            cancelAnimationFrame(raf);
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', stop);
+            document.removeEventListener('pointercancel', stop);
+            if (ev.type === 'pointerup') { y = ev.clientY; mark(); }
+            const to = target ? parseInt(target.dataset.index) : from;
+            target?.classList.remove('drag-over');
+            item.classList.remove('dragging');
+            item.draggable = true;
+            // The queue may have been redrawn by someone else's change meanwhile
+            if (ev.type === 'pointerup' && item.isConnected && to !== from) {
+                this.socket.emit('reorder-queue', { fromIndex: from, toIndex: to });
+            }
+        };
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', stop);
+        document.addEventListener('pointercancel', stop);
+        follow();
     }
 
     handlePlaybackState(data) {

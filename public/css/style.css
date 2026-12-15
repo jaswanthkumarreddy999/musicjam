@@ -238,7 +238,8 @@ body {
 .main-grid { flex: 1; padding: 40px 0 56px; }
 .content-columns {
     display: grid;
-    grid-template-columns: 1fr 1.4fr;
+    /* minmax(0, …): a long song title must not stretch the page */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
     gap: 32px;
     align-items: start;
 }
@@ -562,7 +563,7 @@ input[type="checkbox"]:indeterminate + .checkbox-custom::after {
     .hero-inner { grid-template-columns: 1fr; gap: 28px; max-width: 520px; }
     .hero-title { font-size: clamp(1.6rem, 5vw, 2.6rem); }
     .hero-cta { max-width: 100%; }
-    .content-columns { grid-template-columns: 1fr; gap: 28px; }
+    .content-columns { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 }
 
 /* ≤ 639px — mobile */

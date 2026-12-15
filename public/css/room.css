@@ -121,7 +121,7 @@
     border-radius: var(--r-lg);
     overflow: hidden;
     position: sticky;
-    top: calc(62px + 16px);
+    top: calc(var(--room-header-h, 62px) + 16px);
     box-shadow: var(--shadow-lg);
     /* Allow fullscreen child to escape */
     contain: layout style;
@@ -284,6 +284,8 @@
     border-radius: var(--r-full); width: 0%;
 }
 
+/* Inside the fill, so it follows the song */
+.progress-track .progress-fill { position: relative; }
 .progress-handle {
     width: 13px; height: 13px;
     background: #fff; border: 2px solid var(--green);
@@ -559,7 +561,7 @@
     max-height: calc(100dvh - 120px);
     box-shadow: var(--shadow-lg);
     position: sticky;
-    top: calc(62px + 16px);
+    top: calc(var(--room-header-h, 62px) + 16px);
 }
 
 .library-panel-header {
@@ -697,7 +699,7 @@
         grid-template-columns: 1fr 1fr;
         grid-template-rows: auto auto;
     }
-    .now-playing { grid-column: 1; grid-row: 1 / 3; position: sticky; top: calc(62px + 12px); }
+    .now-playing { grid-column: 1; grid-row: 1 / 3; position: sticky; top: calc(var(--room-header-h, 62px) + 12px); }
     .queue-section { grid-column: 2; grid-row: 1; max-height: 46dvh; }
     .library-panel { grid-column: 2; grid-row: 2; position: static; max-height: 44dvh; }
     .artwork-placeholder { width: 160px; height: 160px; font-size: 2.8rem; }
@@ -711,12 +713,14 @@
         grid-template-rows: auto;
     }
     .now-playing { grid-column: 1; grid-row: 1; position: static; }
-    .queue-section { grid-column: 1; grid-row: 2; max-height: 360px; }
-    .library-panel { grid-column: 1; grid-row: 3; max-height: 380px; }
+    .queue-section { grid-column: 1; grid-row: 2; max-height: none; }
+    .queue-content { max-height: 320px; }
+    .library-panel { grid-column: 1; grid-row: 3; max-height: 70dvh; position: static; }
 }
 
 /* Mobile ≤ 640px */
 @media (max-width: 640px) {
+    .room-header { position: static; }   /* two rows tall: let it scroll away */
     .room-header-content { flex-wrap: wrap; padding: 10px 0 8px; gap: 8px; }
     .room-info { width: 100%; }
     .room-title { font-size: 1rem; }
@@ -746,7 +750,6 @@
     .queue-toggles { width: 100%; justify-content: flex-end; }
     .toggle-btn { font-size: .68rem; padding: 3px 7px; }
 
-    .queue-section { max-height: 320px; }
     .queue-header { padding: 10px 12px; }
     .queue-list { padding: 4px 6px; }
     .queue-item { padding: 7px 6px; gap: 7px; }
@@ -754,7 +757,6 @@
     .queue-song-artist { font-size: .7rem; }
     .queue-listeners { padding: 8px 12px; }
 
-    .library-panel { max-height: 340px; }
     .library-panel-header { padding: 10px 12px; }
     .library-search-wrap { padding: 8px 10px; }
     .lp-song-row { padding: 8px 6px; }
