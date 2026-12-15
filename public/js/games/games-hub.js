@@ -219,7 +219,7 @@
                     <div class="lobby-name">Waiting for player…</div>
                     <button class="btn btn-outline btn-small" data-seat="${i}">${action}</button>
                 </div>`;
-            }).join('<div class="lobby-vs">VS</div>');
+            }).join(`<div class="lobby-vs">${def && def.coop ? '+' : 'VS'}</div>`);
 
             const settings = (def ? def.settings : []).map(s => {
                 const current = g.settings[s.key];
@@ -278,6 +278,7 @@
                 this.footer = this.body.querySelector('.game-footer');
                 view.mount(this.stage, this.api());
                 this.mounted = { key, view };
+                this.footerKey = null;
             }
             view.update(g, this.api());
             this.renderFooter();
@@ -285,20 +286,31 @@
 
         renderFooter() {
             const g = this.game, mine = this.myIndex();
+            // Games that stream state would otherwise rebuild the buttons mid-click
+            const key = `${g.phase === 'over'}:${mine}`;
+            if (this.footerKey === key) return;
+            this.footerKey = key;
             if (g.phase !== 'over') {
                 this.footer.innerHTML = mine === -1
                     ? '<span class="game-footer-note">👀 Spectating</span>'
                     : '<button class="btn btn-small lobby-cancel" data-forfeit>Leave game</button>';
                 this.footer.querySelector('[data-forfeit]')?.addEventListener('click', () => {
-                    if (confirm('Leave the game? Your opponent wins.')) this.socket.emit('game-leave');
+                    if (confirm(this.leaveWarning())) this.socket.emit('game-leave');
                 });
                 return;
             }
             this.footer.innerHTML = `
-                ${mine !== -1 ? '<button class="btn btn-primary" data-rematch>Rematch</button>' : ''}
+                ${mine !== -1 ? `<button class="btn btn-primary" data-rematch>${this.def(g.gameId)?.coop ? 'Play again' : 'Rematch'}</button>` : ''}
                 <button class="btn btn-outline" data-done>Back to games</button>`;
             this.footer.querySelector('[data-rematch]')?.addEventListener('click', () => this.socket.emit('game-rematch'));
             this.footer.querySelector('[data-done]').addEventListener('click', () => this.leaveToCatalog());
+        }
+
+        leaveWarning() {
+            const def = this.def(this.game.gameId);
+            return def && def.coop
+                ? 'Leave the game? It ends for your teammate too.'
+                : 'Leave the game? Your opponent wins.';
         }
 
         // "←" button: leave whatever game we are in and show the list
@@ -308,7 +320,7 @@
             if (g.phase === 'over') { this.dismissed = g.instanceId; this.render(); return; }
             if (g.ownerId === this.socket.id && g.phase === 'lobby') { this.socket.emit('game-close'); return; }
             if (this.myIndex() !== -1) {
-                if (g.phase === 'playing' && !confirm('Leave the game? Your opponent wins.')) return;
+                if (g.phase === 'playing' && !confirm(this.leaveWarning())) return;
                 this.socket.emit('game-leave');
             } else {
                 this.hide(); // spectator: just close the overlay

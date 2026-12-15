@@ -11,6 +11,9 @@
 //   onInput(game, playerIdx, data, ctx)  – a player's action
 //   onPlayerLeft(game, playerIdx, ctx)   – a player left mid-game
 //   publicState(game)                    – what every client may see
+//   playerState(game, playerIdx)         – optional: what one player sees
+//                                          instead (for hidden information)
+//   coop: true                           – optional: players win together
 //
 // ctx gives the game: broadcast(), setTimer(fn, ms), clearTimers(),
 // finish(result) and now().
@@ -23,13 +26,14 @@ register(require('./typing-duel'));
 register(require('./type-climb'));
 register(require('./garden-wars'));
 register(require('./blade-spire'));
+register(require('./launch-night'));
 
 const COUNTDOWN_MS = 3000;
 
 function catalog() {
   return Array.from(registry.values()).map(d => ({
     id: d.id, name: d.name, emoji: d.emoji, description: d.description,
-    minPlayers: d.minPlayers, maxPlayers: d.maxPlayers,
+    minPlayers: d.minPlayers, maxPlayers: d.maxPlayers, coop: !!d.coop,
     settings: d.settings.map(s => ({ key: s.key, label: s.label, options: s.options, default: s.default }))
   }));
 }
@@ -47,8 +51,11 @@ function createGameManager(io, getRoom) {
   // roomCode -> game instance
   const games = new Map();
 
-  function view(game) {
+  // `idx` is the player the view is for, or -1 for spectators
+  function view(game, idx = -1) {
     const def = registry.get(game.gameId);
+    const started = game.phase === 'playing' || game.phase === 'over';
+    const stateFor = () => (idx !== -1 && def.playerState ? def.playerState(game, idx) : def.publicState(game));
     return {
       instanceId: game.instanceId,
       gameId: game.gameId,
@@ -58,14 +65,21 @@ function createGameManager(io, getRoom) {
       players: game.players.map(p => p && { socketId: p.socketId, nickname: p.nickname, color: p.color }),
       countdownEndsAt: game.countdownEndsAt || null,
       result: game.result || null,
-      state: game.phase === 'playing' || game.phase === 'over' ? def.publicState(game) : null,
+      state: started ? stateFor() : null,
       serverTime: Date.now()
     };
   }
 
   function broadcast(roomCode) {
     const game = games.get(roomCode);
-    io.to(roomCode).emit('game-state', game ? view(game) : null);
+    if (!game || !registry.get(game.gameId).playerState) {
+      io.to(roomCode).emit('game-state', game ? view(game) : null);
+      return;
+    }
+    // Hidden information: each player gets their own view, spectators the public one
+    const seated = game.players.map((p, i) => ({ p, i })).filter(({ p }) => p && !p.left);
+    seated.forEach(({ p, i }) => io.to(p.socketId).emit('game-state', view(game, i)));
+    io.to(roomCode).except(seated.map(({ p }) => p.socketId)).emit('game-state', view(game));
   }
 
   function makeCtx(roomCode, game) {
@@ -151,7 +165,7 @@ function createGameManager(io, getRoom) {
     socket.on('game-sync', () => {
       if (!inRoom()) return;
       const game = games.get(socket.currentRoom);
-      socket.emit('game-state', game ? view(game) : null);
+      socket.emit('game-state', game ? view(game, playerIndex(game, socket.id)) : null);
     });
 
     socket.on('game-open', (data = {}) => {
