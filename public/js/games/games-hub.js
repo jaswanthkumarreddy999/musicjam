@@ -6,6 +6,8 @@
 // A game view registers itself with:
 //   MusicJamGames.register('game-id', {
 //     seatLabels: ['Left', 'Right'],      // optional names for player seats
+//     extras: [{ label, open() {} }],     // optional lobby buttons, such as a guide
+//     openSettings() {},                  // optional settings for a new game
 //     mount(container, api) {},           // build the play screen
 //     update(game, api) {},               // called on every state change
 //     unmount() {}                        // clean up timers / listeners
@@ -70,7 +72,7 @@
 
             this.overlay.querySelector('.games-close').addEventListener('click', () => this.hide());
             this.overlay.addEventListener('click', e => { if (e.target === this.overlay) this.hide(); });
-            document.addEventListener('keydown', e => { if (e.key === 'Escape' && this.open) this.hide(); });
+            document.addEventListener('keydown', e => { if (e.key === 'Escape' && this.open && !document.querySelector('dialog[open]')) this.hide(); });
             this.npBtn.addEventListener('click', () => this.room.audioPlayer && this.room.audioPlayer.handlePlayPause());
             this.muteBtn.addEventListener('click', () => {
                 this.muted = !this.muted;
@@ -189,7 +191,10 @@
                     </div>
                 </div>`;
             this.body.querySelectorAll('[data-open]').forEach(b =>
-                b.addEventListener('click', () => this.socket.emit('game-open', { gameId: b.dataset.open })));
+                b.addEventListener('click', () => {
+                    const view = views.get(b.dataset.open);
+                    this.socket.emit('game-open', { gameId: b.dataset.open, settings: view && view.openSettings ? view.openSettings() : {} });
+                }));
         }
 
         renderLobby() {
@@ -239,6 +244,7 @@
                         <span class="lobby-emoji">${esc(def ? def.emoji : '🎮')}</span>
                         <div><h2>${esc(def ? def.name : g.gameId)}</h2><p>${esc(def ? def.description : '')}</p></div>
                     </div>
+                    ${view.extras ? `<div class="lobby-extras">${view.extras.map((x, i) => `<button class="btn btn-outline btn-small" data-extra="${i}">${esc(x.label)}</button>`).join('')}</div>` : ''}
                     <div class="lobby-seats">${seats}</div>
                     <div class="lobby-settings">
                         <h4>Game settings${isOwner ? '' : ' <small>(chosen by 👑)</small>'}</h4>
@@ -256,6 +262,7 @@
                 const slot = Number(b.dataset.seat);
                 this.socket.emit(mine === -1 ? 'game-join' : 'game-switch-slot', { slot });
             }));
+            this.body.querySelectorAll('[data-extra]').forEach(b => b.addEventListener('click', () => view.extras[Number(b.dataset.extra)].open()));
             this.body.querySelector('[data-leave]')?.addEventListener('click', () => this.socket.emit('game-leave'));
             this.body.querySelector('[data-start]')?.addEventListener('click', () => this.socket.emit('game-start'));
             this.body.querySelector('[data-close]')?.addEventListener('click', () => this.socket.emit('game-close'));

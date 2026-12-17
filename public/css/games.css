@@ -962,3 +962,5 @@ body.games-open { overflow: hidden; }
 .bs.spectating .bs-throw { display: none; }
 @keyframes bsWiggle { 50% { transform: rotate(-18deg); } }
 @media (max-width: 600px) { .bs-stage { height: 56vh; } .bs-throw small { display: none; } }
+
+.lobby-extras { display: flex; flex-wrap: wrap; gap: 10px; }

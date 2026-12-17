@@ -103,6 +103,14 @@ button, a, select, label { -webkit-tap-highlight-color: transparent; touch-actio
 
     .ln-nodes { min-height: 0; }
     .ln-map { padding: 10px; }
+    .ln-scene { height: calc(100dvh - 130px); min-height: 230px; }
+    .ln-cast { bottom: 96px; }
+    .ln-actor { width: 84px; }
+    .ln-fixes { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+    .ln-page { padding: 8px 12px; }
+    .ln-col { gap: 8px; }
+    .ln-node { padding: 4px 6px 6px; }
+    .ln-ico { font-size: 1rem; }
 }
 
 /* ── A phone on its side: put the controls next to the board ── */
