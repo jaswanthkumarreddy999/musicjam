@@ -80,6 +80,8 @@ class RoomSocketManager {
             modal.classList.add('hidden');
             this.initializeElements();
             this.bindEvents();
+            this.stage = new VideoStage();
+            this.subtitles = new Subtitles(this);
             this.initializeSocket();
             this.loadMusicLibrary();
             this.audioPlayer = new AudioPlayer(this);
@@ -159,7 +161,9 @@ class RoomSocketManager {
         // Watch Together state
         this.wtSessionVideoId = null;
         this.wtMode           = 'none'; // 'none' | 'host' | 'guest'
-        this.yt               = null;   // YouTubeMedia while a YouTube session is on
+        this.wtKind           = '';     // '' = uploaded file, else 'youtube' | 'vimeo' | 'file' | 'hls'
+        this.wtLive           = false;  // a live stream: there is no position to share
+        this.yt               = null;   // YouTubeMedia or VimeoMedia while such a session is on
 
         if (this.roomCodeDisplay) this.roomCodeDisplay.textContent = this.roomCode;
     }
@@ -296,11 +300,11 @@ class RoomSocketManager {
         if (this.wtJoinBtn) {
             this.wtJoinBtn.addEventListener('click', () => this._wtGuestJoin());
         }
-        // Watch a YouTube video together
+        // Watch a video from a link together
         if (this.wtYtForm) {
             this.wtYtForm.addEventListener('submit', e => {
                 e.preventDefault();
-                this.startYouTubeSession();
+                this.startLinkSession();
             });
         }
     }
@@ -335,6 +339,7 @@ class RoomSocketManager {
     /* ── Socket ── */
     initializeSocket() {
         this.socket = io();
+        this.subtitles.listen(this.socket);
 
         this.socket.on('connect', () => {
             this.joinRoom();
@@ -425,9 +430,9 @@ class RoomSocketManager {
             // reconnect, or the join tap): reloading would blank the screen,
             // re-buffer from scratch and cancel playback. The
             // session-playback-state that follows lines up the position.
-            const isYouTube = data.kind === 'youtube';
-            const alreadyLoaded = isYouTube
-                ? (this.yt && this.yt.youtubeId === data.youtubeId && this.audioPlayer.media === this.yt)
+            const isEmbed = !!data.embedId;
+            const alreadyLoaded = isEmbed
+                ? (this.yt && this.yt.embedId === data.embedId && this.audioPlayer.media === this.yt)
                 : this.audioPlayer.loadedSongId === `session-${videoId}`;
             if (this.wtSessionVideoId === videoId && alreadyLoaded) {
                 if (this.wtMode === 'host') this._wtUpdateLoadedPanel(filename, duration);
@@ -435,6 +440,9 @@ class RoomSocketManager {
             }
 
             this.wtSessionVideoId = videoId;
+            this.wtKind = data.kind || '';
+            this.wtLive = !!data.live;
+            this.subtitles.reset(data.subtitleTracks);
             this._wtRef = null; // the previous video's position no longer applies
             this._wtJumpAt = 0;
 
@@ -445,7 +453,8 @@ class RoomSocketManager {
                 this.wtMode = 'guest';
             }
 
-            // Load into the player as a direct-URL video (no HLS, no Cloudinary)
+            // Load into the player: our own copy of an upload, or the link itself
+            const src = data.url || `/api/session-video/${videoId}`;
             const fakeSessionSong = {
                 id: `session-${videoId}`,
                 title: this._wtStripExtension(filename),
@@ -453,15 +462,15 @@ class RoomSocketManager {
                 album: '',
                 duration,
                 mediaType: 'video',
-                url: `/api/session-video/${videoId}`,
-                path: `/api/session-video/${videoId}`,
-                isHLS: false,
+                url: src,
+                path: src,
+                isHLS: data.kind === 'hls',
                 isSession: true
             };
-            if (isYouTube) {
-                this._wtLoadYouTube(data);
+            if (isEmbed) {
+                this._wtLoadEmbed(data);
             } else {
-                this._wtTeardownYouTube();
+                this._wtTeardownEmbed();
                 this.audioPlayer.loadSong(fakeSessionSong);
             }
             // A position that arrived while the video was still loading is
@@ -542,7 +551,11 @@ class RoomSocketManager {
             // starting a moment apart) are closed by _wtDriftTick through speed,
             // because every jump makes the video buffer. Paused: within a frame.
             const threshold = isPlaying ? this._wtHardGap(media) : 0.05;
-            if (Math.abs(media.currentTime - adjusted) > threshold || media.readyState < 1) {
+            if (this.wtLive) {
+                // Live: everyone watches the newest moment
+                const edge = ap._hlsInstance && ap._hlsInstance.liveSyncPosition;
+                if (isPlaying && media.paused && edge) media.currentTime = edge;
+            } else if (Math.abs(media.currentTime - adjusted) > threshold || media.readyState < 1) {
                 if (isPlaying) this._wtJump(media, adjusted);
                 else { this._wtSetRate(media, 1); ap.setTimeSafely(media, adjusted); }
             }
@@ -595,8 +608,10 @@ class RoomSocketManager {
             this.wtSessionVideoId = null;
             this._wtRef = null;
             if (this.audioPlayer.media) this._wtSetRate(this.audioPlayer.media, 1);
-            this._wtTeardownYouTube();
+            this._wtTeardownEmbed();
             this.audioPlayer.reset();
+            this.stage.exit();
+            this.subtitles.reset();
             // Reset join button for the next session
             if (this.wtJoinBtn) {
                 this.wtJoinBtn.style.display = '';
@@ -1120,7 +1135,7 @@ class RoomSocketManager {
         if (this.wtMeta) {
             const sizeMB = ''; // size not sent back, omit
             const dur = this._wtFormatDuration(duration);
-            this.wtMeta.textContent = dur ? `Duration: ${dur}` : 'Session active';
+            this.wtMeta.textContent = this.wtLive ? 'Live stream' : dur ? `Duration: ${dur}` : 'Session active';
         }
         this._wtUpdateViewerCount();
         this._wtShowState('loaded');
@@ -1204,7 +1219,7 @@ class RoomSocketManager {
     async endWatchSession() {
         if (!this.wtSessionVideoId) return;
         // Anyone in the room may end it, so a new one can start
-        const wasYouTube = !!this.yt && this.audioPlayer.media === this.yt;
+        const wasLink = !!this.wtKind;
         this.wtSessionVideoId = null;
         this.wtMode = 'none';
 
@@ -1213,54 +1228,108 @@ class RoomSocketManager {
         this.socket.emit('session-video-end');
 
         // Reset player
-        this._wtTeardownYouTube();
+        this._wtTeardownEmbed();
         this.audioPlayer.reset();
+        this.stage.exit();
+        this.subtitles.reset();
 
         // Reset WT UI back to idle
         this._wtShowState('idle');
         if (this.wtFormatWarn) this.wtFormatWarn.style.display = 'none';
-        this.showToast(wasYouTube ? 'Watch Together session ended'
+        this.showToast(wasLink ? 'Watch Together session ended'
                                   : 'Watch Together session ended — file deleted', 'success');
     }
 
-    /* ── Watch Together with a YouTube link ─────────────────── */
-    startYouTubeSession() {
+    /* ── Watch Together with a link ─────────────────────────── */
+    async startLinkSession() {
         const url = (this.wtYtInput && this.wtYtInput.value || '').trim();
-        if (!url) { this.showToast('Paste a YouTube link first', 'info'); return; }
         if (this.wtSessionVideoId) { this.showToast('End the current session first', 'info'); return; }
+        const link = WatchLinks.parse(url);
+        if (!link.ok) { this._wtLinkNote(link.message); return; }
 
         const btn = this.wtYtBtn;
-        const resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = 'Watch'; } };
-        if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+        if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+        this._wtLinkNote('');
+        try {
+            // Files and streams: try it here first, so the room never gets a
+            // link that shows a black screen
+            const found = link.url ? await this._wtTryLink(link) : {};
+            if (this.wtSessionVideoId) return; // someone else started one meanwhile
 
-        // We become the session's host. Set this before asking: the server
-        // announces the session to the room before it answers us.
-        this.wtMode = 'host';
-        let answered = false;
-        const giveUp = setTimeout(() => {
-            if (answered) return;
-            answered = true;
-            resetBtn();
-            if (!this.wtSessionVideoId) this.wtMode = 'none';
-            this.showToast('No answer from the server — try again', 'error');
-        }, 15000);
-
-        this.socket.emit('session-youtube-load', { url }, res => {
-            if (answered) return;
-            answered = true;
-            clearTimeout(giveUp);
-            resetBtn();
+            // We become the session's host. Set this before asking: the server
+            // announces the session to the room before it answers us.
+            this.wtMode = 'host';
+            const res = await new Promise(resolve => {
+                const timer = setTimeout(resolve, 15000);
+                this.socket.emit('session-link-load', { url, ...found }, r => { clearTimeout(timer); resolve(r); });
+            });
             if (!res || !res.ok) {
                 if (!this.wtSessionVideoId) this.wtMode = 'none';
-                this.showToast((res && res.message) || 'Could not start the YouTube session', 'error');
-                return;
+                throw new Error((res && res.message) || 'No answer from the server. Try again');
             }
             if (this.wtYtInput) this.wtYtInput.value = '';
-            this.showToast('▶ YouTube Watch Together started!', 'success');
+            this.showToast('▶ Watch Together started!', 'success');
+        } catch (e) {
+            this._wtLinkNote(e.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Watch'; }
+        }
+    }
+
+    _wtLinkNote(text) {
+        const el = document.getElementById('wt-link-note');
+        if (el) { el.textContent = text; el.classList.toggle('hidden', !text); }
+    }
+
+    // Load just the start of a link out of sight. Resolves with
+    // { kind, duration, live }, or rejects with the reason it can't play.
+    async _wtTryLink(link) {
+        if (link.kind === 'hls') return this._wtTryStream(link.url);
+        try { return await this._wtTryFile(link.url); }
+        catch (e) {
+            if (link.sure || e.final) throw e;
+            // Some streams don't say so in their address
+            try { return await this._wtTryStream(link.url); } catch { throw e; }
+        }
+    }
+
+    _wtTryFile(url) {
+        return new Promise((resolve, reject) => {
+            const v = document.createElement('video');
+            v.preload = 'metadata';
+            v.muted = true;
+            const end = (fn, value) => { clearTimeout(timer); v.onloadedmetadata = v.onerror = null; v.removeAttribute('src'); v.load(); fn(value); };
+            const fail = (message, final) => end(reject, Object.assign(new Error(message), { final }));
+            const timer = setTimeout(() => fail('That link took too long to answer. Try again, or use another link', true), 20000);
+            v.onloadedmetadata = () => {
+                if (!v.videoWidth) return fail("This browser can't show that video's picture format. An MP4 (H.264) works everywhere", true);
+                const live = !isFinite(v.duration);
+                end(resolve, { kind: 'file', live, duration: live ? 0 : v.duration });
+            };
+            v.onerror = () => fail("That link doesn't open a video directly, has expired, or its site blocks other sites. Links ending in .mp4, .webm or .m3u8 work best");
+            v.src = url;
         });
     }
 
-    // Show the session's YouTube video in place of the music/video player
+    _wtTryStream(url) {
+        return new Promise((resolve, reject) => {
+            const blocked = 'That stream is offline, has expired, or its site blocks other sites from playing it';
+            if (typeof Hls === 'undefined' || !Hls.isSupported()) { // iPhones that play streams natively
+                return this._wtTryFile(url).then(r => resolve({ ...r, kind: 'hls' }), () => reject(new Error(blocked)));
+            }
+            const hls = new Hls({ enableWorker: false });
+            const end = (fn, value) => { clearTimeout(timer); hls.destroy(); fn(value); };
+            const timer = setTimeout(() => end(reject, new Error('That stream took too long to answer. Try again, or use another link')), 20000);
+            hls.on(Hls.Events.MANIFEST_PARSED, () => { hls.startLevel = 0; });
+            hls.on(Hls.Events.LEVEL_LOADED, (e, d) => end(resolve, {
+                kind: 'hls', live: !!d.details.live, duration: d.details.live ? 0 : d.details.totalduration
+            }));
+            hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) end(reject, new Error(blocked)); });
+            hls.loadSource(url);
+            hls.attachMedia(document.createElement('video'));
+        });
+    }
+
     // ── Keeping viewers together smoothly ──
     // Where the room's video should be right now
     _wtTargetTime() {
@@ -1298,7 +1367,7 @@ class RoomSocketManager {
     _wtDriftTick() {
         const media = this.audioPlayer.media;
         const r = this._wtRef;
-        if (!this.wtSessionVideoId || !media || !r) return;
+        if (!this.wtSessionVideoId || !media || !r || this.wtLive) return;
         const isYT = media === this.yt;
         // Paused, buffering or showing an ad: nothing to correct
         if (!r.isPlaying || media.paused || media.readyState < 3 || (isYT && media.inAd)) {
@@ -1344,54 +1413,58 @@ class RoomSocketManager {
         this._wtSetRate(media, rate);
     }
 
-    _wtLoadYouTube({ videoId, filename, youtubeId }) {
+    // Show a YouTube or Vimeo video in place of the music/video player
+    _wtLoadEmbed({ videoId, filename, kind, embedId, hash }) {
         const ap = this.audioPlayer;
+        this._wtTeardownEmbed();
         ap.reset(); // stops music or an earlier video
-        if (!this.yt) {
-            this.yt = new YouTubeMedia(this.ytHost, {
-                onUserAction: (type, t) => this._wtOnYouTubeAction(type, t)
+        this._wtNoFineRate = false;
+        if (!this.yt || this.yt.kind !== kind) {
+            const Player = kind === 'vimeo' ? VimeoMedia : YouTubeMedia;
+            const yt = this.yt = new Player(this.ytHost, {
+                onUserAction: (type, t) => this._wtOnEmbedAction(type, t)
             });
-            this.yt.addEventListener('error', e => {
+            yt.addEventListener('error', e => {
                 const code = e && e.code;
                 const msg = (code === 101 || code === 150)
                     ? "This video's owner doesn't allow it to be played on other sites"
-                    : code === 100 ? 'This YouTube video was removed or is private'
-                    : 'YouTube could not play this video';
+                    : code === 100 ? 'This video was removed or is private'
+                    : 'This video could not be played';
                 this.showToast(msg, 'error');
             });
             // The session starter tells the server how long the video is
-            this.yt.addEventListener('durationchange', () => {
-                if (this.wtMode !== 'host' || !this.wtSessionVideoId) return;
-                this.socket.emit('session-video-duration', { duration: this.yt.contentDuration });
-                this._wtUpdateLoadedPanel(this._wtYtTitle || 'YouTube video', this.yt.contentDuration);
+            yt.addEventListener('durationchange', () => {
+                if (this.wtMode !== 'host' || !this.wtSessionVideoId || this.yt !== yt) return;
+                this.socket.emit('session-video-duration', { duration: yt.contentDuration });
+                this._wtUpdateLoadedPanel(this._wtYtTitle || 'Video', yt.contentDuration);
             });
         }
         this._wtYtTitle = filename;
 
-        // Drive the YouTube player through the same code as a <video>
+        // Drive the site's player through the same code as a <video>
         ap.media = this.yt;
         ap.isSessionVideo = true;
         ap.loadedSongId = videoId;
-        ap.currentMediaType = 'youtube';
+        ap.currentMediaType = 'embed';
 
         document.getElementById('no-song-display')?.classList.add('hidden');
         document.getElementById('song-display')?.classList.add('hidden');
         document.getElementById('audio-player')?.classList.add('hidden');
         if (this.ytDisplay) this.ytDisplay.classList.remove('hidden');
 
-        this.yt.loadVideo(youtubeId).catch(err => this.showToast(err.message, 'error'));
+        this.yt.loadVideo(embedId, { hash }).catch(err => this.showToast(err.message, 'error'));
     }
 
-    _wtTeardownYouTube() {
+    _wtTeardownEmbed() {
         if (!this.yt) return;
         this.yt.destroy();
-        this.yt.youtubeId = null;
+        this.yt.embedId = null;
         if (this.ytDisplay) this.ytDisplay.classList.add('hidden');
         if (this.audioPlayer.media === this.yt) this.audioPlayer.media = this.audioPlayer.audioEl;
     }
 
-    // Someone used YouTube's own controls: share it with the room
-    _wtOnYouTubeAction(type, time) {
+    // Someone used the site's own controls: share it with the room
+    _wtOnEmbedAction(type, time) {
         if (!this.wtSessionVideoId) return;
         if (type === 'play') {
             this.play();

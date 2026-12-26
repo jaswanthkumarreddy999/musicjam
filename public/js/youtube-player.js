@@ -13,7 +13,8 @@ class YouTubeMedia {
         this.container = container;
         this.onUserAction = onUserAction || (() => {});
         this.player = null;
-        this.youtubeId = null;
+        this.kind = 'youtube';
+        this.embedId = null;
         this._ready = false;
         this._state = -1;          // YT.PlayerState; -1 = unstarted
         this._listeners = {};
@@ -46,9 +47,9 @@ class YouTubeMedia {
 
     async loadVideo(youtubeId) {
         this.destroy();
-        this.youtubeId = youtubeId;
+        this.embedId = youtubeId;
         await YouTubeMedia.loadApi();
-        if (this.youtubeId !== youtubeId) return; // replaced while the API loaded
+        if (this.embedId !== youtubeId) return; // replaced while the API loaded
 
         // YT.Player replaces the element it is given, so give it a fresh child
         const target = document.createElement('div');
@@ -152,7 +153,7 @@ class YouTubeMedia {
     }
     get volume() { return this._ready ? this.player.getVolume() / 100 : 1; }
     set volume(v) { if (this._ready) this.player.setVolume(Math.round(Math.max(0, Math.min(1, v)) * 100)); }
-    get src() { return this.youtubeId ? `https://www.youtube.com/watch?v=${this.youtubeId}` : ''; }
+    get src() { return this.embedId ? `https://www.youtube.com/watch?v=${this.embedId}` : ''; }
     set src(_) {}
     load() {}
     getAttribute(name) { return name === 'src' ? this.src : null; }

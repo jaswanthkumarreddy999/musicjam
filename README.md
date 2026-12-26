@@ -43,8 +43,11 @@ A self-hosted, real-time listening room app — think Spotify Jam, but you bring
 - Server-side 2-second debounce per song ID to prevent duplicate "song ended" firings
 
 ### Watch Together
-- Watch a video in sync with the room: either **upload a file** (streamed from the server's disk, deleted when the session ends or after 6 hours) or **paste a YouTube link**
-- YouTube sessions use YouTube's official embedded player on every device, so nothing is uploaded. Play, pause and seek from YouTube's own controls are shared with the room too
+- Watch a video in sync with the room: either **upload a file** (streamed from the server's disk, deleted when the session ends or after 6 hours) or **paste a link**: YouTube, Vimeo, Dropbox, or a direct `.mp4`, `.webm` or `.m3u8` address (live streams too)
+- A link plays straight from its own site in each viewer's browser, never through this server. It is tried in the starter's browser first, and a link that can't play says why
+- **Subtitles**: anyone can add an `.srt`, `.vtt` or `.ass` file, or pick the ones stored inside an uploaded video. The room shares the file and its timing; size and on/off are personal
+- **Full screen**: turn the phone sideways, or press the button, which turns the picture even when the phone's auto-rotate is off
+- YouTube and Vimeo sessions use the site's official embedded player on every device, so nothing is uploaded. Play, pause and seek from the site's own controls are shared with the room too
 - Viewers who drift apart while playing are brought back by playing up to 10% faster or slower for a few seconds, so there is no jump and no buffering. Only a gap over 2 s (2.5 s on YouTube) causes a jump, at most once every 10 s, aimed ahead by how long that device takes to buffer. Paused viewers stop on the same frame; late joiners land at the current position
 - YouTube limits: each viewer sees their own ads (the app waits them out and re-syncs), and videos whose owners block embedding can't be played
 
@@ -191,7 +194,7 @@ musicjam/
 
 ### Socket.IO events
 
-**Client → Server:** `join-room`, `sync-request`, `play`, `pause`, `seek`, `next-song`, `prev-song`, `add-to-queue`, `remove-from-queue`, `reorder-queue`, `set-repeat-mode`, `set-auto-requeue`, `set-no-duplicates`, `session-video-load`, `session-youtube-load`, `session-video-duration`, `session-video-play`, `session-video-pause`, `session-video-seek`, `session-video-end`
+**Client → Server:** `join-room`, `sync-request`, `play`, `pause`, `seek`, `next-song`, `prev-song`, `add-to-queue`, `remove-from-queue`, `reorder-queue`, `set-repeat-mode`, `set-auto-requeue`, `set-no-duplicates`, `session-video-load`, `session-link-load`, `session-video-duration`, `session-video-play`, `session-video-pause`, `session-video-seek`, `session-video-end`, `session-subtitles-add`, `session-subtitles-track`, `session-subtitles-get`, `session-subtitles-offset`, `session-subtitles-remove`
 
 **Server → Client:** `room-joined`, `user-joined`, `user-left`, `playback-state`, `seek-update`, `queue-updated`, `repeat-mode-updated`, `room-settings-updated`, `library-updated`, `room-deleted`, `session-video-loaded`, `session-playback-state`, `session-video-ended`, `error`
 

@@ -109,13 +109,6 @@ class AudioPlayer {
             this.videoProgressBar.addEventListener('touchstart',e => this.startDrag(e, true), { passive: false });
         }
 
-        // Single fullscreen button (bottom-right of controls bar)
-        if (this.videoFullscreenBtn) {
-            this.videoFullscreenBtn.addEventListener('click', e => {
-                e.stopPropagation();
-                this.toggleFullscreen();
-            });
-        }
         // Play button in bottom bar
         if (this.videoPlayBtn) {
             this.videoPlayBtn.addEventListener('click', e => {
@@ -143,9 +136,8 @@ class AudioPlayer {
             });
         }
 
-        // Listen for native fullscreen change
-        document.addEventListener('fullscreenchange',       () => this._onFullscreenChange());
-        document.addEventListener('webkitfullscreenchange', () => this._onFullscreenChange());
+        // The video started or stopped filling the screen
+        document.addEventListener('video-stage', () => this._onFullscreenChange());
     }
 
     _showOverlay() {
@@ -179,48 +171,14 @@ class AudioPlayer {
     }
 
     _videoSeek(e) {
-        const rect = this.videoProgressBar.getBoundingClientRect();
-        const pct  = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const pct  = VideoStage.alongBar(this.videoProgressBar, e.clientX, e.clientY);
         const t    = pct * this.media.duration;
         if (isFinite(t)) this.socketManager.seek(t);
     }
 
-    /* ── Fullscreen ── */
-    toggleFullscreen() {
-        const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-        if (isFs) {
-            const exit = document.exitFullscreen || document.webkitExitFullscreen;
-            // Prefixed APIs return undefined instead of a promise — wrap them
-            if (exit) Promise.resolve(exit.call(document)).catch(() => {});
-            return;
-        }
-
-        const el = this.videoContainer;
-        const v  = this.videoEl;
-        // iPhone Safari has no element fullscreen — only the video's native player
-        const iosNative = () => {
-            if (v && typeof v.webkitEnterFullscreen === 'function') {
-                try { v.webkitEnterFullscreen(); return true; } catch { /* not ready yet */ }
-            }
-            return false;
-        };
-
-        const req = el && (el.requestFullscreen || el.webkitRequestFullscreen);
-        if (!req) { iosNative(); return; }
-        try {
-            Promise.resolve(req.call(el)).catch(() => {
-                if (!iosNative() && v) {
-                    const vreq = v.requestFullscreen || v.webkitRequestFullscreen;
-                    if (vreq) Promise.resolve(vreq.call(v)).catch(() => {});
-                }
-            });
-        } catch {
-            iosNative();
-        }
-    }
-
+    /* ── Fullscreen (see video-stage.js) ── */
     _onFullscreenChange() {
-        this._isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        this._isFullscreen = document.body.classList.contains('v-fill');
         const enterIcon = this.videoFullscreenBtn?.querySelector('.fs-icon-enter');
         const exitIcon  = this.videoFullscreenBtn?.querySelector('.fs-icon-exit');
         if (enterIcon) enterIcon.classList.toggle('hidden', this._isFullscreen);
@@ -285,7 +243,7 @@ class AudioPlayer {
                 this._scheduleVideoCheck();
             }
         });
-        el.addEventListener('timeupdate', () => {
+        const showTime = () => {
             if (el !== this.media || this.isSyncing) return;
             this.updateCurrentTime();
             this.updateProgress();
@@ -297,7 +255,10 @@ class AudioPlayer {
                     this.videoProgressFill.style.width = `${(el.currentTime / el.duration) * 100}%`;
                 }
             }
-        });
+        };
+        el.addEventListener('timeupdate', showTime);
+        // A skip while paused sends no later timeupdate, so look again once it settled
+        el.addEventListener('seeked', () => setTimeout(showTime, 150));
         el.addEventListener('ended', () => {
             if (el !== this.media) return;
             // Session videos must NOT trigger next-song — the host manages the session lifecycle.
@@ -309,7 +270,7 @@ class AudioPlayer {
             if (el !== this.media) return;
             // Clearing the source (reset / media switch) is not a playback failure
             if (!el.getAttribute('src') && !this._hlsInstance) return;
-            this.socketManager.showToast('Playback error', 'error');
+            this.socketManager.showToast(this.isSessionVideo ? "This browser can't play this video, or its link has expired" : 'Playback error', 'error');
         });
         el.addEventListener('waiting', () => {
             if (el !== this.media) return;
@@ -397,6 +358,7 @@ class AudioPlayer {
             this.media = this.videoEl;
             this.currentMediaType = 'video';
         } else {
+            this.socketManager.stage.exit();
             this.videoEl.pause();
             if (this.videoEl) { this.videoEl.removeAttribute('src'); this.videoEl.load(); }
             // Show audio vinyl view
@@ -476,9 +438,8 @@ class AudioPlayer {
         e.preventDefault();
         const bar = isVideoBar ? this.videoProgressBar : this.progressBar;
         const move = ev => {
-            const rect = bar.getBoundingClientRect();
-            const x    = ev.touches ? ev.touches[0].clientX : ev.clientX;
-            const pct  = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+            const p    = ev.touches ? ev.touches[0] : ev;
+            const pct  = VideoStage.alongBar(bar, p.clientX, p.clientY);
             const t    = pct * this.media.duration;
             if (isFinite(t)) {
                 if (isVideoBar) {
@@ -490,9 +451,8 @@ class AudioPlayer {
             }
         };
         const end = ev => {
-            const rect = bar.getBoundingClientRect();
-            const x    = ev.changedTouches ? ev.changedTouches[0].clientX : ev.clientX;
-            const pct  = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+            const p    = ev.changedTouches ? ev.changedTouches[0] : ev;
+            const pct  = VideoStage.alongBar(bar, p.clientX, p.clientY);
             const t    = pct * this.media.duration;
             if (isFinite(t)) this.socketManager.seek(t);
             document.removeEventListener('mousemove', move);
@@ -565,11 +525,20 @@ class AudioPlayer {
                     enableWorker: true,
                     lowLatencyMode: false,
                     backBufferLength: 90,
+                    liveDurationInfinity: true,
                 });
                 hls.loadSource(url);
                 hls.attachMedia(this.videoEl);
                 hls.on(Hls.Events.ERROR, (event, data) => {
                     if (data.fatal) {
+                        // A hiccup in the picture or the network: try to carry on once
+                        const again = data.type === Hls.ErrorTypes.MEDIA_ERROR ? 'recoverMediaError'
+                            : data.type === Hls.ErrorTypes.NETWORK_ERROR && this.videoEl.readyState > 0 ? 'startLoad' : null;
+                        if (again && Date.now() - (this._hlsRetryAt || 0) > 10000) {
+                            this._hlsRetryAt = Date.now();
+                            hls[again]();
+                            return;
+                        }
                         console.error('HLS fatal error:', data);
                         this.socketManager.showToast('Video playback error', 'error');
                     }
@@ -707,6 +676,7 @@ class AudioPlayer {
         }
         this.isSessionVideo = false;
         this.loadedSongId = null;
+        this.socketManager.stage.exit();
         // removeAttribute (not src = '') so the element doesn't try to load the page URL
         [this.audioEl, this.videoEl].forEach(el => { el.removeAttribute('src'); el.load(); });
         const audioDisplay  = document.getElementById('audio-display');

@@ -134,7 +134,8 @@
 }
 
 /* When video is active, remove padding so video fills the panel */
-.now-playing-content:has(#video-display:not(.hidden)) {
+.now-playing-content:has(#video-display:not(.hidden)),
+.now-playing-content:has(#yt-display:not(.hidden)) {
     padding: 0;
     min-height: unset;
 }
@@ -1582,3 +1583,83 @@
 
 /* End Session for viewers who did not start the session */
 .wt-guest-end-btn { margin-top: 8px; }
+
+/* ── Link box ── */
+.wt-link-note { margin: 10px 0 0; padding: 8px 12px; border-radius: var(--r-md); font-size: .82rem; line-height: 1.45; color: #ffd7a8; background: rgba(255, 160, 60, .1); }
+.wt-link-hint { margin: 8px 0 0; text-align: center; font-size: .74rem; color: var(--txt2); }
+
+/* ── Subtitles ── */
+.captions { display: none; text-align: center; white-space: pre-line; pointer-events: none; line-height: 1.35; font-weight: 600; font-size: clamp(.95rem, 3.6cqw, 2.1rem); }
+.captions.on { display: block; }
+.captions[data-size="s"] { font-size: clamp(.8rem, 2.7cqw, 1.6rem); }
+.captions[data-size="l"] { font-size: clamp(1.15rem, 4.8cqw, 2.9rem); }
+.captions span { display: inline-block; padding: 2px 10px; border-radius: 6px; color: #fff; background: rgba(0, 0, 0, .62); text-shadow: 0 1px 3px #000; }
+.video-container, .yt-stage { container-type: inline-size; }
+#video-captions { position: absolute; left: 5%; right: 5%; bottom: 6%; z-index: 2; transition: transform .2s; }
+/* Move up while the controls are showing */
+.video-container:has(.video-overlay.visible) #video-captions { transform: translateY(-64px); }
+.captions-below { min-height: 3.1em; padding: 8px 12px; background: #000; }
+.captions-below span { background: none; }
+
+/* YouTube / Vimeo: buttons under the player */
+.yt-bar { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 10px; }
+.yt-bar-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: rgba(255, 255, 255, .05); color: var(--txt); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
+.yt-bar-btn:hover { background: rgba(255, 255, 255, .11); }
+.when-in, body.v-fill .when-out { display: none; }
+body.v-fill .when-in { display: block; }
+/* Turning only makes sense on a phone, while the video fills the screen */
+.stage-rotate { display: none !important; }
+@media (pointer: coarse) and (max-width: 950px) { body.v-fill .stage-rotate { display: inline-flex !important; } }
+
+.cc-dialog { width: min(400px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; margin: auto; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-lg); background: #15131f; color: var(--txt); }
+.cc-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.cc-head, .cc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cc-head h3 { font-size: 1.1rem; }
+.cc-now { margin: 10px 0; color: var(--txt2); font-size: .88rem; overflow-wrap: anywhere; }
+.cc-row { min-height: 48px; border-top: 1px solid var(--border); font-size: .9rem; }
+.cc-row input { width: 22px; height: 22px; accent-color: var(--green); }
+.cc-row small { color: var(--green); margin-left: 6px; }
+.cc-label { margin: 12px 0 8px; font-size: .82rem; color: var(--txt2); }
+.cc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cc-chip { min-height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: rgba(255, 255, 255, .05); color: var(--txt); font: inherit; font-size: .82rem; cursor: pointer; }
+.cc-chip.on { border-color: var(--green); color: var(--green); }
+.cc-chip:disabled { opacity: .5; }
+#cc-add { width: 100%; justify-content: center; margin-top: 14px; }
+.cc-remove { width: 100%; margin-top: 8px; }
+.cc-dialog:has(#cc-set.hidden) .cc-remove { display: none; }
+.cc-tip { margin-top: 10px; font-size: .78rem; color: var(--txt2); line-height: 1.45; }
+
+/* ── The video fills the screen (video-stage.js) ── */
+body.v-fill { overflow: hidden; }
+body.v-fill .v-path {
+    position: static !important; overflow: visible !important; contain: none !important; transform: none !important;
+    filter: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    animation: none !important; will-change: auto !important; z-index: auto !important; isolation: auto !important; opacity: 1 !important;
+}
+body.v-fill .v-stage {
+    position: fixed !important; inset: 0 auto auto 0 !important; z-index: 2147483000 !important;
+    width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none !important; max-height: none !important;
+    aspect-ratio: auto !important; margin: 0 !important; border-radius: 0 !important; background: #000 !important;
+}
+body.v-fill.v-turn .v-stage {
+    left: 100vw !important; width: 100vh !important; width: 100dvh !important; height: 100vw !important;
+    transform: rotate(90deg) !important; transform-origin: 0 0 !important;
+}
+body.v-turn .cc-dialog { transform: rotate(90deg); max-height: calc(100vw - 16px); }
+body.v-fill .v-stage #video-element { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+body.v-fill .v-stage .video-bottom-bar { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+/* YouTube / Vimeo: player as big as it can be, buttons in a slim column beside it */
+body.v-fill .yt-stage { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto; }
+body.v-fill .yt-stage .yt-player { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+body.v-fill .yt-stage .captions-below { grid-row: 2; min-height: 2.6em; padding: 3px 12px 5px; font-size: clamp(.9rem, 2.2cqw, 1.7rem); }
+body.v-fill .yt-stage .captions-below[data-size="s"] { font-size: clamp(.8rem, 1.7cqw, 1.3rem); }
+body.v-fill .yt-stage .captions-below[data-size="l"] { font-size: clamp(1.1rem, 3cqw, 2.3rem); }
+body.v-fill .yt-stage .yt-bar { grid-area: 1 / 2 / 3 / 3; flex-direction: column; justify-content: center; padding: 8px max(8px, env(safe-area-inset-right)) 8px 8px; }
+body.v-fill .yt-bar-btn { width: 44px; height: 44px; padding: 0; }
+body.v-fill .yt-bar-btn span { display: none; }
+@media (orientation: portrait) {
+    body.v-fill:not(.v-turn) .yt-stage { grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+    body.v-fill:not(.v-turn) .yt-stage .yt-bar { grid-area: 3 / 1; flex-direction: row; }
+}
+/* Narrow players: the title is already at the top, leave room for the buttons */
+@container (max-width: 560px) { .video-song-chip { display: none; } }

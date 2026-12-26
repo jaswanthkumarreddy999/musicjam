@@ -24,6 +24,8 @@ try {
   console.log('⚠️ Static ffmpeg/ffprobe binaries not found. Using system fallback path.');
 }
 const os = require('os');
+const WatchLinks = require('./public/js/watch-links');
+const SubtitleParser = require('./public/js/subtitle-parser');
 
 // ── Cloudinary config ──────────────────────────────────────────
 // Environment variables win; the built-in values are a fallback (personal project).
@@ -71,18 +73,18 @@ app.use(helmet({
       defaultSrc:    ["'self'"],
       styleSrc:      ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc:       ["'self'", "https://fonts.gstatic.com"],
-      // YouTube IFrame Player API (Watch Together with YouTube links)
+      // YouTube and Vimeo player APIs (Watch Together with a link)
       scriptSrc:     ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net",
-                      "https://www.youtube.com", "https://s.ytimg.com"],
-      frameSrc:      ["'self'", "https://www.youtube.com", "https://www.youtube-nocookie.com"],
+                      "https://www.youtube.com", "https://s.ytimg.com", "https://player.vimeo.com"],
+      frameSrc:      ["'self'", "https://www.youtube.com", "https://www.youtube-nocookie.com",
+                      "https://player.vimeo.com"],
+      workerSrc:     ["'self'", "blob:"], // hls.js decodes streams in a worker
       scriptSrcAttr: ["'unsafe-inline'"],
-      mediaSrc:      ["'self'", "blob:", "data:", "https://res.cloudinary.com"],
+      // Watch Together plays video links from any site: the files load here,
+      // and streams (.m3u8) are fetched piece by piece through connectSrc
+      mediaSrc:      ["'self'", "blob:", "data:", "https:"],
       imgSrc:        ["'self'", "data:", "https://res.cloudinary.com"],
-      connectSrc:    ["'self'", "ws:", "wss:", "https://fonts.googleapis.com",
-                      "https://fonts.gstatic.com", "https://api.cloudinary.com",
-                      "https://res.cloudinary.com", "https://cdn.jsdelivr.net",
-                      // HLS segment requests — Cloudinary raw assets
-                      "https://*.cloudinary.com"]
+      connectSrc:    ["'self'", "ws:", "wss:", "https:"]
     }
   }
 }));
@@ -161,16 +163,38 @@ async function deleteSessionVideo(videoId) {
   console.log(`🗑️  Session video deleted: ${v.filename}`);
 }
 
+// Subtitles inside a video file that are text (picture subtitles can't be read)
+function textSubtitleTracks(streams) {
+  return (streams || [])
+    .filter(s => s.codec_type === 'subtitle' && ['subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text'].includes(s.codec_name))
+    .slice(0, 20)
+    .map((s, i) => {
+      let lang = s.tags?.language && s.tags.language !== 'und' ? s.tags.language : '';
+      try { lang = lang && new Intl.DisplayNames(['en'], { type: 'language' }).of(lang); } catch { /* keep the code */ }
+      return { index: s.index, label: String(s.tags?.title || lang || `Track ${i + 1}`).slice(0, 40) };
+    });
+}
+
+function extractSubtitles(filePath, index) {
+  const out = path.join(uploadDir, `subs-${uuidv4()}.srt`);
+  return new Promise((resolve, reject) => {
+    const job = ffmpeg(filePath).outputOptions(['-map', `0:${index}`, '-c:s', 'srt']).format('srt')
+      .on('end', resolve).on('error', reject).save(out);
+    setTimeout(() => job.kill('SIGKILL'), 170000).unref();
+  }).then(() => fs.readFile(out, 'utf8')).then(text => SubtitleParser.parse(text))
+    .finally(() => fs.unlink(out).catch(() => {}));
+}
+
 // Upload a session video (no Cloudinary, no transcoding — direct disk stream)
 app.post('/api/session-upload', sessionUpload.single('video'), async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'No file provided' });
 
-  // Probe duration
-  const duration = await new Promise(resolve => {
-    ffmpeg.ffprobe(req.file.path, (err, meta) =>
-      resolve(err ? 0 : (meta?.format?.duration || 0))
-    );
+  // Probe the length, and any subtitles stored inside the file
+  const meta = await new Promise(resolve => {
+    ffmpeg.ffprobe(req.file.path, (err, m) => resolve(err ? null : m));
   });
+  const duration = Number(meta?.format?.duration) || 0;
+  const subtitleTracks = textSubtitleTracks(meta?.streams);
 
   const videoId = uuidv4();
   const mimeType = req.file.mimetype.startsWith('video/') ? req.file.mimetype : 'video/mp4';
@@ -180,6 +204,7 @@ app.post('/api/session-upload', sessionUpload.single('video'), async (req, res) 
     filename: req.file.originalname,
     size: req.file.size,
     duration,
+    subtitleTracks,
     mimeType,
     uploadedAt: Date.now(),
     roomCode: req.body.roomCode || null,
@@ -1124,45 +1149,27 @@ function sessionLiveTime(room) {
   return dur > 0 ? Math.min(t, dur) : t;
 }
 
-// What clients need to load the session's video (an uploaded file or a YouTube video)
+// What clients need to load the session's video. No kind = an uploaded file;
+// otherwise 'youtube', 'vimeo', or a link the browser plays itself ('file', 'hls').
 function sessionLoadedPayload(sv) {
   const payload = { videoId: sv.videoId, filename: sv.filename, duration: sv.duration };
-  if (sv.kind === 'youtube') { payload.kind = 'youtube'; payload.youtubeId = sv.youtubeId; }
+  if (sv.kind) payload.kind = sv.kind;
+  if (sv.embedId) { payload.embedId = sv.embedId; payload.hash = sv.hash; }
+  if (sv.url) { payload.url = sv.url; payload.live = sv.live; }
+  if (sv.subtitleTracks && sv.subtitleTracks.length) payload.subtitleTracks = sv.subtitleTracks;
   return payload;
 }
 
-// Accepts youtube.com/watch?v=…, youtu.be/…, /shorts/…, /embed/…, /live/…
-// (www., m. and music. hosts) or a bare 11-character video ID.
-function parseYouTubeId(input) {
-  if (typeof input !== 'string') return null;
-  const s = input.trim();
-  if (s.length > 500) return null;
-  const ID = /^[A-Za-z0-9_-]{11}$/;
-  if (ID.test(s)) return s;
-  let url;
-  try { url = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return null; }
-  const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
-  let id = null;
-  if (host === 'youtu.be') {
-    id = url.pathname.split('/')[1];
-  } else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
-    if (url.pathname === '/watch') id = url.searchParams.get('v');
-    else {
-      const m = url.pathname.match(/^\/(shorts|embed|live|v)\/([^/?#]+)/);
-      if (m) id = m[2];
-    }
-  }
-  return id && ID.test(id) ? id : null;
-}
-
-// Ask YouTube whether the video exists and may be embedded, and get its title.
+// Ask the site whether the video exists and may be embedded, and get its title.
 // Returns { ok, title } or { ok: false, message }. Network trouble is not fatal:
 // the player itself reports a video it cannot play.
-async function lookupYouTubeVideo(id) {
-  const watchUrl = `https://www.youtube.com/watch?v=${id}`;
+async function lookupEmbed({ kind, id, hash }) {
+  const site = kind === 'vimeo' ? 'Vimeo' : 'YouTube';
+  const oembed = kind === 'vimeo'
+    ? `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(`https://vimeo.com/${id}${hash ? '/' + hash : ''}`)}`
+    : `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`;
   try {
-    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`,
-                            { signal: AbortSignal.timeout(6000) });
+    const res = await fetch(oembed, { signal: AbortSignal.timeout(6000) });
     if (res.status === 401 || res.status === 403) {
       return { ok: false, message: "This video's owner doesn't allow it to be played on other sites" };
     }
@@ -1171,12 +1178,12 @@ async function lookupYouTubeVideo(id) {
     }
     if (res.ok) {
       const info = await res.json();
-      return { ok: true, title: String(info.title || 'YouTube video').slice(0, 200) };
+      return { ok: true, title: String(info.title || `${site} video`).slice(0, 200) };
     }
   } catch (e) {
-    console.warn('YouTube lookup failed:', e.message);
+    console.warn(`${site} lookup failed:`, e.message);
   }
-  return { ok: true, title: 'YouTube video' };
+  return { ok: true, title: `${site} video` };
 }
 
 function emitSessionState(socket, room) {
@@ -1188,6 +1195,12 @@ function emitSessionState(socket, room) {
     currentTime: liveTime,
     timestamp: Date.now()
   });
+  if (room.sessionVideo.subs) socket.emit('session-subtitles', subtitleInfo(room.sessionVideo));
+}
+
+// Everything except the lines themselves (session-subtitles-get sends those)
+function subtitleInfo(sv, by) {
+  return sv.subs ? { id: sv.subs.id, name: sv.subs.name, offset: sv.subs.offset, by } : null;
 }
 
 // Socket.IO handling with error protection
@@ -1532,74 +1545,69 @@ io.on('connection', (socket) => {
 
     // Anyone in the room may replace a running session. A replaced upload's
     // file is no longer needed.
-    if (room.sessionVideo && room.sessionVideo.kind !== 'youtube' && room.sessionVideo.videoId !== videoId) {
+    if (room.sessionVideo && room.sessionVideo.videoId !== videoId) {
       deleteSessionVideo(room.sessionVideo.videoId);
     }
 
     // Store on room so late-joiners can receive it via sync-request
     // Use the ffprobe-measured duration from the upload, not the client-provided value
     const realDuration = sessionMeta.duration || duration || 0;
-    room.sessionVideo = { videoId, filename, duration: realDuration, ownerId: socket.userId };
+    room.sessionVideo = { videoId, filename, duration: realDuration, ownerId: socket.userId, subtitleTracks: sessionMeta.subtitleTracks };
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
     room.sessionLastUpdate = Date.now();
 
     // Tell everyone in the room (including the host)
-    io.to(socket.currentRoom).emit('session-video-loaded', {
-      videoId,
-      filename,
-      duration: realDuration
-    });
+    io.to(socket.currentRoom).emit('session-video-loaded', sessionLoadedPayload(room.sessionVideo));
     console.log(`🎬 Session video loaded in room ${socket.currentRoom}: ${filename}`);
   });
 
-  // Start a Watch Together session from a YouTube link. Everyone plays it in
-  // YouTube's own embedded player; the play/pause/seek sync is the same as
-  // for uploaded videos. Answers through the callback: { ok, message? }.
-  socket.on('session-youtube-load', async (data, cb) => {
+  // Start a Watch Together session from a link: YouTube, Vimeo, or a video file
+  // or stream on any site. Everyone's browser plays it straight from that site;
+  // the server never opens the link, it only shares it. For files and streams
+  // the starter's browser has tried the link first and says what it found
+  // (kind, duration, live). Answers through the callback: { ok, message? }.
+  socket.on('session-link-load', async (data, cb) => {
     const reply = (r) => { if (typeof cb === 'function') cb(r); };
-    const youtubeId = parseYouTubeId(data && data.url);
-    if (!youtubeId) return reply({ ok: false, message: "That doesn't look like a YouTube video link" });
+    const link = WatchLinks.parse(data && data.url);
+    if (!link.ok) return reply(link);
 
     // Anyone in the room may start one, replacing a running session
     let room = rooms.get(socket.currentRoom);
     if (!room) return reply({ ok: false, message: 'Not in a room' });
 
-    const info = await lookupYouTubeVideo(youtubeId);
-    if (!info.ok) return reply(info);
-
-    // The lookup took a moment: check the room again
-    room = rooms.get(socket.currentRoom);
-    if (!room) return reply({ ok: false, message: 'Not in a room' });
-
-    // Replacing an uploaded video: its file is no longer needed
-    if (room.sessionVideo && room.sessionVideo.kind !== 'youtube') {
-      deleteSessionVideo(room.sessionVideo.videoId);
+    const sv = { ownerId: socket.userId, kind: link.kind, duration: 0 };
+    if (link.kind === 'youtube' || link.kind === 'vimeo') {
+      const info = await lookupEmbed(link);
+      if (!info.ok) return reply(info);
+      Object.assign(sv, { videoId: `${link.kind}-${uuidv4()}`, embedId: link.id, hash: link.hash, filename: info.title });
+      // The lookup took a moment: check the room again
+      room = rooms.get(socket.currentRoom);
+      if (!room) return reply({ ok: false, message: 'Not in a room' });
+    } else {
+      if (data.kind === 'hls') sv.kind = 'hls'; // a stream whose address doesn't show it
+      Object.assign(sv, { videoId: `link-${uuidv4()}`, url: link.url, filename: link.title, live: data.live === true });
+      if (!sv.live && isFiniteNonNeg(data.duration) && data.duration < 24 * 3600) sv.duration = data.duration;
     }
 
-    room.sessionVideo = {
-      videoId: `yt-${uuidv4()}`,
-      kind: 'youtube',
-      youtubeId,
-      filename: info.title,
-      duration: 0, // reported by the starter's player once it loads
-      ownerId: socket.userId
-    };
+    // Replacing an uploaded video: its file is no longer needed
+    if (room.sessionVideo) deleteSessionVideo(room.sessionVideo.videoId);
+    room.sessionVideo = sv;
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
     room.sessionLastUpdate = Date.now();
 
-    io.to(socket.currentRoom).emit('session-video-loaded', sessionLoadedPayload(room.sessionVideo));
+    io.to(socket.currentRoom).emit('session-video-loaded', sessionLoadedPayload(sv));
     reply({ ok: true });
-    console.log(`▶️  YouTube session in room ${socket.currentRoom}: ${youtubeId} "${info.title}"`);
+    console.log(`▶️  ${sv.kind} link session in room ${socket.currentRoom}`);
   });
 
-  // The server can't measure a YouTube video's length, so the person who
+  // The server can't measure a linked video's length, so the person who
   // started the session reports it once their player knows it
   socket.on('session-video-duration', (data) => {
     const room = rooms.get(socket.currentRoom);
     const sv = room && room.sessionVideo;
-    if (!sv || sv.kind !== 'youtube' || sv.duration > 0) return;
+    if (!sv || !sv.kind || sv.live || sv.duration > 0) return;
     const d = data && data.duration;
     if (isFiniteNonNeg(d) && d > 0 && d < 24 * 3600) sv.duration = d;
   });
@@ -1658,11 +1666,50 @@ io.on('connection', (socket) => {
     if (!room || !room.sessionVideo) return;
     // Anyone in the room may end it. An uploaded file is deleted here, since
     // only its uploader may use the delete endpoint.
-    if (room.sessionVideo.kind !== 'youtube') deleteSessionVideo(room.sessionVideo.videoId);
+    deleteSessionVideo(room.sessionVideo.videoId); // does nothing for a link
     room.sessionVideo = null;
     room.sessionIsPlaying = false;
     room.sessionCurrentTime = 0;
     io.to(socket.currentRoom).emit('session-video-ended', { by: socket.nickname || null });
+  });
+
+  // ── Watch Together subtitles: added by anyone, shown to everyone ──
+  const subtitleEvent = (name, fn) => socket.on(name, async (data, cb) => {
+    const reply = (r) => { if (typeof cb === 'function') cb(r); };
+    const room = rooms.get(socket.currentRoom);
+    const sv = room && room.sessionVideo;
+    if (!sv) return reply({ ok: false, message: 'No video is being watched' });
+    try { reply(await fn(data || {}, sv) || { ok: true }); }
+    catch (e) {
+      console.warn(`${name} failed:`, e.message);
+      reply({ ok: false, message: 'Could not read those subtitles' });
+    }
+  });
+  const shareSubtitles = (sv, name, cues) => {
+    // Reading them may have taken a while: the video could be over by now
+    const room = rooms.get(socket.currentRoom);
+    if (!room || room.sessionVideo !== sv) return { ok: false, message: 'That video has ended' };
+    if (!cues.length) return { ok: false, message: 'Those subtitles are empty' };
+    sv.subs = { id: uuidv4(), name: String(name || 'Subtitles').slice(0, 120), offset: 0, cues };
+    io.to(socket.currentRoom).emit('session-subtitles', subtitleInfo(sv, socket.nickname));
+  };
+  subtitleEvent('session-subtitles-add', (data, sv) => shareSubtitles(sv, data.name, SubtitleParser.clean(data.cues)));
+  subtitleEvent('session-subtitles-track', async (data, sv) => {
+    const track = (sv.subtitleTracks || []).find(t => t.index === data.index);
+    const file = sessionVideos.get(sv.videoId);
+    if (!track || !file) return { ok: false, message: 'Subtitles not found' };
+    return shareSubtitles(sv, track.label, await extractSubtitles(file.filePath, track.index));
+  });
+  subtitleEvent('session-subtitles-get', (data, sv) =>
+    sv.subs && sv.subs.id === data.id ? { ok: true, offset: sv.subs.offset, cues: sv.subs.cues } : { ok: false });
+  subtitleEvent('session-subtitles-offset', (data, sv) => {
+    if (!sv.subs || !Number.isFinite(data.offset) || Math.abs(data.offset) > 600) return { ok: false, message: 'That timing is out of range' };
+    sv.subs.offset = data.offset;
+    io.to(socket.currentRoom).emit('session-subtitles', subtitleInfo(sv));
+  });
+  subtitleEvent('session-subtitles-remove', (data, sv) => {
+    sv.subs = null;
+    io.to(socket.currentRoom).emit('session-subtitles', null);
   });
 
   socket.on('disconnect', () => {
